@@ -97,6 +97,22 @@ elideCheckpointInjectedBodies: true
 
 > **关于 `elideCheckpointInjectedBodies`**：默认关闭。0.7.3 修的正是这条路径上的数据丢失缺陷（块被截断丢了闭标签，范围一路吃到真实对话——一次抹掉 56,485 字符，其中约 4,000 是真对话）。已修复并有防回归测试，但这是唯一会走块边界的开关，开启前请固定在你实测过的版本。不装 `dsh-tingfeng` 就保持关闭。
 
+### 这条链路的第三个环节：换一个会话还找得回来吗
+
+上面两个插件管的是**本次会话**：上下文被压短，但省掉的原文在日志里、逐字重发回上下文。问题在于——换一个会话，或者隔了一周再问「上次那条结论到底是怎么定的」，会话内的回读帮不上忙。
+
+[`dsh-tingfeng2`](https://github.com/tingfeng-droid/dsh-tingfeng2) 补的是这一环：在侧边自建一份持久索引，跨全部工作目录按原文检索，被压缩遮蔽的旧内容也能整段读回来；凭据形值一律打码，需要时显式授权回源。
+
+| 项目 | 管哪一段 | 少了它会怎样 |
+|---|---|---|
+| **`dsh-compaction-vcc`**（本项目） | 压缩不改写原文 | 细节被模型"概括"成看似合理的说法，且无法察觉 |
+| [`dsh-tingfeng`](https://github.com/tingfeng-droid/dsh-tingfeng) | 压缩后规则与记忆仍是原文 | 长会话里规则被悄悄改写成另一种意思，行为随之漂移 |
+| [`dsh-tingfeng2`](https://github.com/tingfeng-droid/dsh-tingfeng2) | 跨会话检索原文 | 过去的结论找不回来，只能靠"我记得" |
+
+三者互不依赖，可以单独安装。共同原则只有一条：**不生成、不改写，只搬原文。**
+
+这套验证方法（14 轮红队、双谓词对照、带着已知缺口怎么诚实收口）写在 **[红队自循环](https://github.com/tingfeng-droid/dsh-tingfeng2/tree/main/docs/red-team-loop)** 里。
+
 ## 配置
 
 所有配置项都可选，括号里是默认值。

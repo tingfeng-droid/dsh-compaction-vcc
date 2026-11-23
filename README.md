@@ -99,6 +99,22 @@ no summarizer anywhere in the loop — nothing in the context is ever rewritten
 
 > **Note on `elideCheckpointInjectedBodies`.** It is off by default. 0.7.3 fixed a data-loss bug in this exact path (a truncated block lost its closing tag and the span ran on into live dialogue — 56,485 characters elided, ~4,000 of them real turns). Fixed and covered by a regression test, but this is the one setting that walks block boundaries, so pin a version you have tested if you enable it. If you do not run `dsh-tingfeng`, leave it off.
 
+### The third link: is last week still findable?
+
+The two plugins above cover **this session**: the context gets shorter, and the cut text stays in the log and is re-injected verbatim. But in a different session — or a week later, asking "what did that decision actually say" — in-session read-back cannot help.
+
+[`dsh-tingfeng2`](https://github.com/tingfeng-droid/dsh-tingfeng2) covers that: a sidecar persistent index that searches original text across every workspace and reads back spans that compaction hid, with credential-shaped values masked and an explicit opt-in to restore them.
+
+| Project | Covers | Without it |
+|---|---|---|
+| **`dsh-compaction-vcc`** (this package) | Compaction never rewrites | Details get "summarized" into plausible-sounding wording nobody can spot |
+| [`dsh-tingfeng`](https://github.com/tingfeng-droid/dsh-tingfeng) | Rules and memory survive compaction verbatim | Rules drift into a different meaning across a long session |
+| [`dsh-tingfeng2`](https://github.com/tingfeng-droid/dsh-tingfeng2) | Cross-session recall of original text | Past conclusions are only as good as memory |
+
+All three are independent and installable on their own. They share one principle: **generate nothing, rewrite nothing — move original text only.**
+
+The verification method behind them (14 rounds of red-teaming, dual-predicate checks, and how a release is honestly closed with known gaps) is written up in **[red-team-loop](https://github.com/tingfeng-droid/dsh-tingfeng2/tree/main/docs/red-team-loop)**.
+
 ## Configuration
 
 All fields optional; defaults shown.
