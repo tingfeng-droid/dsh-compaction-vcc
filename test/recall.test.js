@@ -11,7 +11,7 @@ import { createAssistantMessage, createToolResultMessage, createUserMessage } fr
 import { Session } from "@deepseek-ai/dsh-session";
 import { sessionEventAt, sessionEvents } from "../src/session-compat.js";
 import { apply as applyCommand, defineRecallCommand, resolveConfig as resolveCommandConfig } from "../src/command.js";
-import { DEFAULT_MAX_RECALL_TOKENS, findCheckpointSeqs, parseSeqSpec, projectMessageText, recallSession, resolveRecallReference } from "../src/recall.js";
+import { DEFAULT_MAX_RECALL_TOKENS, findCheckpointSeqs, MAX_RECALL_TOTAL, parseSeqSpec, projectMessageText, recallSession, resolveRecallReference } from "../src/recall.js";
 import { compileSearchPattern, InvalidSearchPatternError, searchSession } from "../src/search.js";
 import { apply as applyTool, defineRecallTool, defineSearchTool, resolveConfig as resolveToolConfig } from "../src/tool.js";
 import { InstantCompactionEngine } from "../src/index.js";
@@ -75,6 +75,25 @@ test("parseSeqSpec rejects malformed, reversed, and over-wide selections", () =>
   assert.ok(parseSeqSpec("7-3").errors.length > 0);
   assert.ok(parseSeqSpec("1,xyz,2").errors.length === 1);
   assert.ok(parseSeqSpec("1-2000").errors.length > 0);
+});
+
+test("parseSeqSpec rejects a multi-range total past the limit before materialization", () => {
+  // Each range is individually legal, but seven of them would materialize
+  // 7000 entries synchronously in expandSelections (model-reachable via the
+  // recall tool). The summed width is capped arithmetically — nothing is
+  // expanded — so the input is rejected up front and the accepted remainder
+  // stays within the bound.
+  const over = Array.from({ length: 7 }, (_, index) => `${index * 1000 + 1}-${(index + 1) * 1000}`).join(",");
+  const rejected = parseSeqSpec(over);
+  assert.ok(rejected.errors.length > 0, "oversized total is rejected");
+  assert.match(rejected.errors[rejected.errors.length - 1], new RegExp(`${MAX_RECALL_TOTAL}-seq limit`));
+  const acceptedWidth = rejected.selections.reduce((total, selection) => total + (selection.end - selection.start + 1), 0);
+  assert.ok(acceptedWidth <= MAX_RECALL_TOTAL, `accepted width ${acceptedWidth} stays bounded`);
+  // The boundary itself (exactly the limit) still passes.
+  const atLimit = Array.from({ length: 6 }, (_, index) => `${index * 1000 + 1}-${(index + 1) * 1000}`).join(",");
+  assert.deepEqual(parseSeqSpec(atLimit).errors, []);
+  // The per-range cap is unchanged.
+  assert.ok(parseSeqSpec("1-1001").errors.length > 0);
 });
 
 // ── recallSession ───────────────────────────────────────────────────────────
@@ -215,6 +234,10 @@ test("recall tool rejects missing agents and invalid references", async () => {
   const tool = defineRecallTool(resolveToolConfig({}));
   await assert.rejects(() => tool.execute({ type: "seq", id: "1" }, {}), (error) => error.code === "RECALL_AGENT_REQUIRED");
   await assert.rejects(() => tool.execute({ type: "seq", id: "nope" }, { agent: { session: makeIdleSession() } }), (error) => error.code === "RECALL_INVALID_SELECTION");
+  // An individually-legal multi-range total past the limit never reaches
+  // expansion: the model-reachable path rejects it up front.
+  const over = Array.from({ length: 7 }, (_, index) => `${index * 1000 + 1}-${(index + 1) * 1000}`).join(",");
+  await assert.rejects(() => tool.execute({ type: "seq", id: over }, { agent: { session: makeIdleSession() } }), (error) => error.code === "RECALL_INVALID_SELECTION");
 });
 
 // ── recall tool typed references (result / checkpoint) ────────────────────────
