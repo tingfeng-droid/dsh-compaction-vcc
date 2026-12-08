@@ -645,6 +645,29 @@ export function excerptToolResult(text, budget, ref) {
   return `${head.text}\n...(elided from ${ref})\n${tail.text}`;
 }
 
+/**
+ * Project one source node message back to plain text for the last-resort
+ * cap excerpt. Unlike the compiled entry (already head-truncated to its
+ * per-node budget), the source still has both ends — excerpting it keeps the
+ * newest entry's tail (usually the point: the closing question) alive.
+ * @param message - source node message (`Session.deriveEventMessage` shape).
+ * @returns the projected source text (possibly empty).
+ */
+function projectNodeSourceText(message) {
+  if (message === null || message === undefined || !Array.isArray(message.content)) return "";
+  if (message.role === "tool") return projectToolResultText(message.content);
+  const parts = [];
+  for (const block of message.content) {
+    if (block === null || block === undefined) continue;
+    if (typeof block.text === "string" && block.text.length > 0) parts.push(sanitize(block.text));
+    else if (block.type === "tool-call") parts.push(sanitize(`* ${block.name ?? "unknown"} ${block.arguments ?? ""}`.trim()));
+    else if (block.type === "tool-result") parts.push(projectToolResultText(block.content ?? []));
+    else if (block.type === "image") parts.push("[image]");
+    else if (block.type === "document") parts.push("[document]");
+  }
+  return parts.join("\n");
+}
+
 // ── the region compiler ────────────────────────────────────────────────────
 
 const CHECKPOINT_PREAMBLE = "This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.";
@@ -1007,6 +1030,15 @@ const BUDGET_FLOORS = Object.freeze({
 const LOW_VALUE_KINDS = new Set(["result", "tool", "media", "note"]);
 
 /**
+ * Entry kind of the elision-summary markers Phase A/B unshift. Markers are
+ * deliberately NOT in {@link LOW_VALUE_KINDS}: Phase A spares them, and
+ * Phase B drops them last (soft preference — they are skipped while any
+ * other droppable entry remains), so the provenance they carry survives the
+ * cap the same way the entries they describe were sacrificed for it.
+ */
+const MARKER_KIND = "marker";
+
+/**
  * Scale ONLY the conversation-text budgets toward a total cap, never below
  * the per-key floor. Tool-call rows stay one-liners at their configured
  * budget: conversation shrinks first, tool rows are sacrificed whole by the
@@ -1036,7 +1068,10 @@ function seqRangeOf(dropped) {
  * the oldest low-value rows (tool/result/media/note) are front-elided first,
  * and only then the oldest remaining entries — so the conversation's words
  * survive elision before its logs do. The newest entries always survive —
- * recency is the value ranking, as in VCC chunking.
+ * recency is the value ranking, as in VCC chunking. When even elision cannot fit
+  * the cap, the newest entry is excerpted head+tail from its SOURCE node text
+  * (never its already-truncated body) behind an explicit marker, so its tail
+  * (usually the closing question) is never silently lost.
  * @param nodes - ordered `{ seq, message }` projections.
  * @param config - resolved compiler configuration.
  * @returns `{ entries, stats, capped }` — `capped` records cap enforcement.
@@ -1075,13 +1110,19 @@ export function compileRegion(nodes, config) {
     if (toolRows.length > 0) {
       capped = true;
       result.stats.elidedToolRows += toolRows.length;
-      entries.unshift({ seq: toolRows[0].seq, text: `[${toolRows.length} tool/result entries elided: ${seqRangeOf(toolRows)}]`, kind: "note" });
+      entries.unshift({ seq: toolRows[0].seq, text: `[${toolRows.length} tool/result entries elided: ${seqRangeOf(toolRows)}]`, kind: MARKER_KIND });
       result.stats.tokens += estimateEntryTokens(entries[0].text);
     }
     const elided = [];
     const droppedCheckpoints = [];
     while (entries.length > 1 && result.stats.tokens > config.maxTokens) {
-      const dropped = entries.shift();
+      // Elision-summary markers drop last (soft preference): skip them while
+      // any other droppable entry remains, so the provenance stays readable.
+      // The newest entry (last position) is never dropped — recency is the
+      // value ranking, and the last resort below excerpts it instead.
+      const index = entries.findIndex((entry, position) => position < entries.length - 1 && entry.kind !== MARKER_KIND);
+      if (index === -1) break;
+      const dropped = entries.splice(index, 1)[0];
       result.stats.tokens -= estimateEntryTokens(dropped.text);
       elided.push(dropped);
       if (dropped.kind === "checkpoint") droppedCheckpoints.push(dropped);
@@ -1098,14 +1139,39 @@ export function compileRegion(nodes, config) {
         const ref = ordinal === undefined ? `@ seq ${dropped.seq}` : String(ordinal);
         markerLines.push(`[checkpoint ${ref}]`);
       }
-      entries.unshift({ seq: elided[0].seq, text: markerLines.join("\n"), kind: "note" });
+      entries.unshift({ seq: elided[0].seq, text: markerLines.join("\n"), kind: MARKER_KIND });
       result.stats.tokens += estimateEntryTokens(entries[0].text);
     }
-    if (result.stats.tokens > config.maxTokens && entries.length === 1) {
+    if (result.stats.tokens > config.maxTokens && entries.length > 0) {
+      // Last resort: excerpt the NEWEST entry (never the elision markers —
+      // they carry the provenance the checkpoint owes the agent). The excerpt
+      // is cut from the SOURCE node text, never the already-truncated entry
+      // body: re-truncating the body would keep the head and silently drop
+      // the tail, which is usually the point (the closing question). The
+      // marker budget stays accounted so the summaries above are preserved.
       capped = true;
-      const hard = truncateTokens(entries[0].text, Math.max(8, config.maxTokens - 4), "total cap");
-      entries[0] = { seq: entries[0].seq, text: hard.text, kind: entries[0].kind };
-      result.stats.tokens = estimateEntryTokens(entries[0].text);
+      const newest = entries[entries.length - 1];
+      const node = nodes.find((candidate) => candidate.seq === newest.seq);
+      const source = node === undefined ? "" : projectNodeSourceText(node.message);
+      if (source.length > 0) {
+        const roleLabel = node.message.role === "tool"
+          ? "tool"
+          : (node.message.role === "user" && isCheckpointSource(node.message.source) ? "system" : node.message.role);
+        const header = `[${roleLabel}]\n`;
+        const markerLine = `[newest entry (seq ${newest.seq}) over cap: head+tail excerpt, middle elided — restore the full text with recall]`;
+        // The head/tail provenance notes cost a few tokens beyond their
+        // budgets, so reserve the marker block plus that overhead up front.
+        const overhead = estimateEntryTokens(header + markerLine) + 16;
+        const othersTokens = entries.slice(0, -1).reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
+        const budget = Math.max(16, config.maxTokens - othersTokens - overhead);
+        const excerpt = excerptToolResult(source, budget, seqRef(newest.seq));
+        newest.text = excerpt === source ? `${header}${source}` : `${header}${markerLine}\n${excerpt}`;
+        entries[entries.length - 1] = { seq: newest.seq, text: newest.text, kind: newest.kind };
+      } else {
+        const hard = truncateTokens(newest.text, Math.max(8, config.maxTokens - 4), "total cap");
+        entries[entries.length - 1] = { seq: newest.seq, text: hard.text, kind: newest.kind };
+      }
+      result.stats.tokens = entries.reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
     }
   }
   return { ...result, capped };
