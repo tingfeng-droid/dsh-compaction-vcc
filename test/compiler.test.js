@@ -374,6 +374,43 @@ test("compileRegion leaves a [checkpoint N] line when a prior checkpoint is elid
   assert.doesNotMatch(withOrdinals.entries[0].text, /prior checkpoint word/);
 });
 
+test("compileRegion excerpts the newest entry head+tail from source when still over cap after elision", () => {
+  // Upstream issue #1 shape: five tool pairs followed by a closing question,
+  // under a cap that still binds after both elision passes. The old last
+  // resort only ran at entries.length === 1, which elision markers make
+  // unreachable — the over-cap checkpoint shipped with the question's tail
+  // silently head-truncated. The newest entry must instead be excerpted
+  // head+tail from its SOURCE node text behind an explicit marker.
+  const nodes = [];
+  let seq = 1;
+  for (let step = 1; step <= 5; step += 1) {
+    nodes.push({ seq: seq++, message: { role: "user", content: [{ type: "text", text: `question ${step} ${"word ".repeat(60)}` }], source: { kind: "user" } } });
+    nodes.push({ seq: seq++, message: { role: "assistant", content: [
+      { type: "tool-call", id: `c${step}`, name: "read", arguments: `{"file_path":"f${step}.js"}` }
+    ], source: { provider: "p", model: "m" } } });
+    nodes.push({ seq: seq++, message: { role: "tool", content: [{ type: "text", text: `result body ${step} ${"data ".repeat(120)}` }] } });
+  }
+  const closingSeq = seq;
+  nodes.push({ seq: seq++, message: { role: "user", content: [
+    { type: "text", text: `CLOSING_QUESTION_HEAD ${"please confirm the final answer ".repeat(80)} CLOSING_QUESTION_TAIL` }
+  ], source: { kind: "user" } } });
+  const { entries, stats, capped } = compileRegion(nodes, { ...CONFIG, maxTokens: 64 });
+  assert.equal(capped, true);
+  assert.ok(stats.tokens <= 64 + 64, `tokens ${stats.tokens} within cap plus slack`);
+  // Elision-summary markers survive Phase B (they drop last) instead of being
+  // swallowed by it.
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.match(text, /tool\/result entries elided/);
+  assert.match(text, /earlier entries elided/);
+  // The closing question survives head AND tail with an explicit marker
+  // naming its seq.
+  const last = entries[entries.length - 1];
+  assert.equal(last.seq, closingSeq);
+  assert.match(last.text, /CLOSING_QUESTION_HEAD/);
+  assert.match(last.text, /CLOSING_QUESTION_TAIL/);
+  assert.match(last.text, new RegExp(`newest entry \\(seq ${closingSeq}\\)`));
+});
+
 test("joinCompiledEntries keeps tool runs compact and separates groups", () => {
   const entries = [
     { seq: 1, text: "[user]\nquestion", kind: "text" },

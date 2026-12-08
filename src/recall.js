@@ -21,6 +21,14 @@ import { sessionEventAt, sessionEvents } from "./session-compat.js";
 export const DEFAULT_MAX_RECALL_TOKENS = 16000;
 /** Widest single range accepted from one selection, bounding expansion work. */
 export const MAX_RECALL_SPAN = 1000;
+/**
+ * Widest total selection accepted from one input, bounding expansion work.
+ * `parseSeqSpec` caps each range at {@link MAX_RECALL_SPAN}, but N ranges of
+ * 1000 would still materialize N*1000 entries synchronously in
+ * `expandSelections` — model-reachable via the recall tool — so the summed
+ * width is capped arithmetically (no materialization) before it can grow.
+ */
+export const MAX_RECALL_TOTAL = 6000;
 
 /**
  * Parse one seq selection string into ordered inclusive ranges.
@@ -36,6 +44,7 @@ export function parseSeqSpec(input) {
   const errors = [];
   const raw = String(input ?? "").trim();
   if (raw.length === 0) return { selections, errors: ["missing seq selection"] };
+  let totalWidth = 0;
   for (const part of raw.split(",")) {
     let token = part.trim();
     if (token.length === 0) continue;
@@ -70,6 +79,15 @@ export function parseSeqSpec(input) {
       errors.push(`seq range "${part}" is wider than the ${MAX_RECALL_SPAN}-seq limit`);
       continue;
     }
+    // Bound the MATERIALIZED total, not just each range: "1-1000" x N is N
+    // individually legal ranges whose expansion would freeze the host
+    // synchronously. Counted arithmetically here — nothing is expanded — so a
+    // hostile input is rejected before `expandSelections` ever runs.
+    if (totalWidth + (end - start + 1) > MAX_RECALL_TOTAL) {
+      errors.push(`seq selection "${part}" pushes the total past the ${MAX_RECALL_TOTAL}-seq limit`);
+      continue;
+    }
+    totalWidth += end - start + 1;
     selections.push({ start, end });
   }
   return { selections, errors };
