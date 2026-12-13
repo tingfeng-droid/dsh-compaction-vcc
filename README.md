@@ -4,7 +4,7 @@
 
 This plugin removes the model from that step. Compaction becomes deterministic text processing: **a million tokens of history compile in milliseconds, with zero LLM calls, and not one character is rewritten.** Anything cut carries a `(seq N)` pointer back into the durable session log and can be pulled back verbatim with `recall`.
 
-A **drop-in replacement for `@deepseek-ai/dsh-compaction-basic`** — same seam, same events, same failure vocabulary. Built-in presets load it unchanged.
+A **drop-in replacement for `@deepseek-ai/dsh-compaction-basic`** — same seam, same events, same failure vocabulary. On 0.2.x built-in presets load it unchanged; from 0.3.0 the preset row must be rewritten (the alias stopped working) — see [Install](#install).
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -36,7 +36,7 @@ This matters most in long sessions: the longer the context, the more a summary h
 - **LLM-free** — compaction never invokes a model. No summarizer prompt, no inference latency, no token spend; the compile is deterministic text processing. Measured on this machine: **1,000,000 tokens of history → 153 ms** (Chinese) / **84 ms** (English), 3-run best, no model calls.
 - **Near-lossless** — output contains only original tokens; every cut is marked and points at its durable `seq`, and prior checkpoints are copied verbatim.
 - **Instant** — a single deterministic pass over the shadowed nodes; no network, no model, no KV-cache concerns.
-- **Contract-exact drop-in** — same seam, events, provenance and failure vocabulary as `compaction-basic`; every built-in preset loads it unchanged (alias install).
+- **Contract-exact drop-in** — same seam, events, provenance and failure vocabulary as `compaction-basic`. On 0.2.x every built-in preset loads it unchanged (alias install); **from 0.3.0 the alias no longer works and the preset row itself must be rewritten** — see [Install](#install).
 
 ## Example
 
@@ -471,11 +471,20 @@ over"; 0.7.2 fixes that.)
 
 ### Method 1 — Drop-in replace the built-in engine (alias)
 
+> ⚠️ **Host 0.2.x only. From 0.3.0 on this route no longer works — use method 2 / 3.**
+> 0.3.0 moved the compaction engine inside each agent preset's own
+> `presets/*.patch.yml`, and a preset row resolves its `name` against the
+> **declaring plugin's `baseUrl`** (the harness installation), **not** the profile.
+> Together that means a profile-installed alias no longer shadows the bundled
+> summarizer: on 0.3.0 the alias install fails **silently** — nothing errors and
+> compaction still runs on the model summarizer. The `compaction/summary`
+> `provider` check below still applies, but on 0.3.0 do not expect it to turn green.
+
 ```bash
 dsh plugin --profile web add "@deepseek-ai/dsh-compaction-basic@npm:dsh-compaction-vcc"
 ```
 
-**dsh currently has no way to choose the compaction engine**, and the built-in agent presets (`standard`, `code`, `cordis`) pin the package name `@deepseek-ai/dsh-compaction-basic` in their compositions. To use this engine inside those built-in presets you therefore **masquerade as the built-in plugin**: preset rows resolve bare package names from the profile's `node_modules` (which outranks the harness installation), so installing our package under the built-in name makes every built-in preset load this engine automatically — no preset files are touched, and preset upgrades keep working.
+**(The following describes 0.2.x behaviour.)** dsh has no way to choose the compaction engine, and the built-in agent presets (`standard`, `code`, `cordis`) pin the package name `@deepseek-ai/dsh-compaction-basic` in their compositions. To use this engine inside those built-in presets you therefore **masquerade as the built-in plugin**: on 0.2.x, preset rows resolve bare package names from the profile's `node_modules` (which outranks the harness installation), so installing our package under the built-in name makes every built-in preset load this engine automatically — no preset files are touched, and preset upgrades keep working.
 
 The masquerade is safe by construction: this engine is a contract-exact drop-in — the same `ctx.compaction` seam, the **identical inject list** (`llm`, `tokenMeter`, `sessions`), the same event protocol and error vocabulary, and its `Config` accepts every key of basic's configuration surface. Removing the alias dependency restores the real basic.
 
