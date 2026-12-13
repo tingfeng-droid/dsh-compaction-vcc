@@ -1,6 +1,6 @@
 {
   "name": "dsh-compaction-vcc",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "LLM-free deterministic context compaction for DeepSeek Harness. A drop-in replacement for @deepseek-ai/dsh-compaction-basic that moves original tokens instead of summarizing them; anything cut stays recoverable verbatim through (seq N) pointers and recall.",
   "type": "module",
   "main": "src/index.js",
@@ -54,7 +54,7 @@
   },
   "engines": {
     "node": ">=18",
-    "dsh": "^0.2.2-rc.1"
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "keywords": [
     "cordis",
@@ -70,15 +70,15 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-agent": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-commands": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-compaction": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-compaction-tool-result-pruner": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-session": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-settings": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-token-meter": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1"
+    "@deepseek-ai/dsh-agent": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-commands": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-compaction": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-compaction-tool-result-pruner": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-session": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-settings": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-token-meter": ">=0.2.2-rc.1 <0.4.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-compaction-tool-result-pruner": {

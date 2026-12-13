@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ManualCompactionError } from "@deepseek-ai/dsh-compaction";
 import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { Session } from "@deepseek-ai/dsh-session";
+import { makeSession } from "./helpers/session.js";
 import { sessionEventAt, sessionEvents } from "../src/session-compat.js";
 import { compactSurfaceRegion, fenceCode, selectCompactableRange, SurfaceChangedError } from "../src/region.js";
 
@@ -46,7 +46,7 @@ function makeIdleSession() {
     { type: "user/message", seq: 5, time: 6, data: user2, surfaceOp: "append" },
     { type: "turn/end", seq: 6, time: 7, data: { turn: 1 } }
   ];
-  return Session.create("session-1", seed);
+  return makeSession("session-1", seed);
 }
 
 /** Static fake meter pricing 100 tokens per surface node and 10 for any message. */
@@ -124,7 +124,7 @@ function makeMultiTurnSession() {
   push("user/message", user("thank you"), "append");
   push("assistant/message", { turn: 3, step: 0, stream: [], message: assistant("welcome") }, "append");
   push("turn/end", { turn: 3 });
-  return Session.create("session-multi", seed);
+  return makeSession("session-multi", seed);
 }
 
 test("selectCompactableRange retains complete turns and never exceeds the token ceiling", () => {
@@ -301,7 +301,7 @@ test("a system/message head stays outside the compacted range", async () => {
     { type: "assistant/message", seq: 7, time: 8, data: { turn: 2, step: 0, stream: [], message: createAssistantMessage({ content: [{ type: "text", text: "second answer" }], source: { provider: "p", model: "m" } }) }, surfaceOp: "append" },
     { type: "turn/end", seq: 8, time: 9, data: { turn: 2 } }
   ];
-  const session = Session.create("session-system-head", seed);
+  const session = makeSession("session-system-head", seed);
   assert.equal(session.surface.nodes[0], 1);
   assert.equal(sessionEventAt(session, 1).type, "system/message");
 

@@ -25,6 +25,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** Package names this engine may be installed under. */
 const KNOWN_NAMES = ["dsh-compaction-vcc", "@deepseek-ai/dsh-compaction-basic"];
@@ -76,7 +77,16 @@ function readManifest(packageDir) {
 export function findInstalledCopies(moduleUrl) {
   let selfDir;
   try {
-    selfDir = dirname(dirname(new URL(moduleUrl).pathname));
+    // ⚠️ 2026-12-13 — `new URL(moduleUrl).pathname` is NOT a filesystem path.
+    // On Windows the pathname of `file:///C:/a/b` is `/C:/a/b`, so resolving it
+    // yields `C:\C:\a\b` and every `existsSync` below is false: the self-check
+    // silently reported "one copy" on any Windows install AND on any test that
+    // built a tree from a `file://` URL — which is why four cases in
+    // test/shadow-check.test.js failed with 0 !== 1. `fileURLToPath` is the
+    // only correct conversion, and it accepts both the well-formed
+    // `file:///C:/…` URL Node produces and the legacy `file://C:\…` form the
+    // unit fixtures build.
+    selfDir = dirname(dirname(fileURLToPath(moduleUrl)));
   } catch {
     return [];
   }

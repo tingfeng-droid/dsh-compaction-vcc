@@ -16,6 +16,21 @@
  *
  * Registered as the `recall` and `search` tools on any context providing
  * `tools`.
+ *
+ * ⚠️ 2026-12-13 (host 0.3.0) — both tools declare `host: "independent"`.
+ * Host 0.3.0 made the tool execution machine an explicit part of the
+ * registration contract: `ToolDefinition.host` chooses between `'bound'`,
+ * `'explicit'` and `'independent'`, and an OMITTED `host` means "this tool runs
+ * only on the local host", so any call that carries a host target is refused
+ * with `HOST_UNSUPPORTED` BEFORE the policy pipeline. 0.2.x had no such field
+ * at all (see dsh-tools 0.2.2 `contracts.d.ts`, which declares no `host`, no
+ * `resolveHost` and no `ToolHostMode`), so nothing here was needed before.
+ * These two tools read the calling agent's durable session log — a resource
+ * that belongs to the agent, not to the machine a call runs on — so their
+ * effect genuinely does not depend on the target host. Declaring
+ * `'independent'` states that, and keeps them callable from a PTC program whose
+ * enclosing execution is prepared for another host instead of failing as an
+ * unsupported host.
  * @module dsh-compaction-vcc/tool
  */
 import { HarnessError } from "@deepseek-ai/dsh-llm";
@@ -97,6 +112,7 @@ export function defineRecallTool(resolved) {
   return defineTool({
     name: "recall",
     description: RECALL_DESCRIPTION,
+    host: "independent",
     parameters: {
       type: {
         type: "string",
@@ -130,6 +146,7 @@ export function defineSearchTool(resolved) {
   return defineTool({
     name: "search",
     description: SEARCH_DESCRIPTION,
+    host: "independent",
     parameters: {
       pattern: {
         type: "string",

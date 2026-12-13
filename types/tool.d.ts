@@ -21,7 +21,18 @@ export interface ToolRecallConfig {
 export declare function resolveConfig(config?: ToolRecallConfig): Required<ToolRecallConfig>;
 /** Register the recall tools; returns the combined disposer. */
 export declare function apply(ctx: Context, config?: ToolRecallConfig): void;
-/** The typed `recall` tool definition (type: seq | result | checkpoint). */
+/**
+ * The typed `recall` tool definition (type: seq | result | checkpoint).
+ *
+ * Declares `host: "independent"`: the tool reads the calling agent's session,
+ * not the machine a call runs on. Host 0.3.0 treats an omitted `host` as
+ * "local host only" and refuses a host-targeted call with `HOST_UNSUPPORTED`;
+ * host 0.2.x has no such field and ignores it.
+ */
 export declare function defineRecallTool(config: Required<ToolRecallConfig>): ToolDefinition;
-/** The grep `search` tool definition (for tests and introspection). */
+/**
+ * The grep `search` tool definition (for tests and introspection).
+ *
+ * Declares `host: "independent"` for the same reason as {@link defineRecallTool}.
+ */
 export declare function defineSearchTool(config: Required<ToolRecallConfig>): ToolDefinition;

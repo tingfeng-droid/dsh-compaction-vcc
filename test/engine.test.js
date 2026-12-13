@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { Session } from "@deepseek-ai/dsh-session";
+import { makeSession } from "./helpers/session.js";
 import { sessionEventAt, sessionEvents } from "../src/session-compat.js";
 import { InstantCompactionEngine } from "../src/index.js";
 import { compactSurfaceRegion } from "../src/region.js";
@@ -47,7 +47,7 @@ function makeIdleSession() {
     { type: "user/message", seq: 5, time: 6, data: user2, surfaceOp: "append" },
     { type: "turn/end", seq: 6, time: 7, data: { turn: 1 } }
   ];
-  return Session.create("session-1", seed);
+  return makeSession("session-1", seed);
 }
 
 test("compile() compiles a real session deterministically with seq provenance", async () => {
@@ -135,7 +135,7 @@ test("compile() caps the checkpoint at checkpointCap", async () => {
     toolResultExcerptTokens: 256
   });
   const long = `long text ${"word ".repeat(300)}`;
-  const seeded = Session.create("session-2", [
+  const seeded = makeSession("session-2", [
     { type: "turn/start", seq: 0, time: 1, data: { turn: 1 } },
     { type: "user/message", seq: 1, time: 2, data: createUserMessage({ content: [{ type: "text", text: long }], source: { kind: "user" } }), surfaceOp: "append" },
     { type: "assistant/message", seq: 2, time: 3, data: { turn: 1, step: 0, stream: [], message: createAssistantMessage({ content: [{ type: "text", text: "ok" }], source: { provider: "p", model: "m" } }) }, surfaceOp: "append" },

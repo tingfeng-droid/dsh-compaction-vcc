@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { Session } from "@deepseek-ai/dsh-session";
+import { makeSession } from "./helpers/session.js";
 import { sessionEventAt, sessionEvents } from "../src/session-compat.js";
 import {
   compileNoisePatterns,
@@ -192,7 +192,7 @@ test("recallSession restores multilingual originals byte-exact", () => {
     { type: "tool/result", seq: 3, time: 4, data: { message: result }, surfaceOp: "append" },
     { type: "turn/end", seq: 4, time: 5, data: { turn: 1 } }
   ];
-  const session = Session.create("session-multilang", seed);
+  const session = makeSession("session-multilang", seed);
   const recalled = recallSession(session, [{ start: 1, end: 3 }], { maxRecallTokens: DEFAULT_MAX_RECALL_TOKENS });
   assert.equal(recalled.recalled, 3);
   assert.equal(recalled.truncated, false);
@@ -226,7 +226,7 @@ test("recall budget truncation keeps multibyte content intact", () => {
     { type: "user/message", seq: 1, time: 2, data: user, surfaceOp: "append" },
     { type: "turn/end", seq: 2, time: 3, data: { turn: 1 } }
   ];
-  const session = Session.create("session-multilang-budget", seed);
+  const session = makeSession("session-multilang-budget", seed);
   const recalled = recallSession(session, [{ start: 1, end: 1 }], { maxRecallTokens: 40 });
   assert.equal(recalled.truncated, true);
   assert.match(recalled.text, /\.\.\.\(truncated from recall budget\)$/);

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { Session } from "@deepseek-ai/dsh-session";
+import { makeSession } from "./helpers/session.js";
 import { sessionEventAt, sessionEvents } from "../src/session-compat.js";
 import { apply as applyCommand, defineRecallCommand, resolveConfig as resolveCommandConfig } from "../src/command.js";
 import { DEFAULT_MAX_RECALL_TOKENS, findCheckpointSeqs, parseSeqSpec, projectMessageText, recallSession, resolveRecallReference } from "../src/recall.js";
@@ -48,7 +48,7 @@ function makeIdleSession() {
     { type: "assistant/message", seq: 4, time: 5, data: { turn: 1, step: 0, stream: [], message: assistant2 }, surfaceOp: "append" },
     { type: "turn/end", seq: 5, time: 6, data: { turn: 1 } }
   ];
-  return Session.create("session-recall", seed);
+  return makeSession("session-recall", seed);
 }
 
 const idleAgent = (session) => ({
