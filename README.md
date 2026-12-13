@@ -324,6 +324,67 @@ into a few paragraphs**. That is the mechanism above: no alias, no takeover.
 
 **⇒ The fix is not to delete the alias. It is to bring BOTH copies to the same version.**
 
+### ⚠️ 0.3.0: the alias no longer reaches the presets
+
+**Everything above describes 0.2.x. On DSH 0.3.0-rc.1 the alias install alone
+stops working, and the recall tools keep working while compaction silently
+returns to the model summarizer — the same silent half-install, new cause.**
+
+Measured 2026-12-13 on 0.3.0-rc.1:
+
+| What changed | Consequence |
+|---|---|
+| 0.3.0 moved the compaction engine **inside** each agent preset (`presets/*.patch.yml` in `dsh-web-app`) | `disabled: true` on the host-plane `compaction-basic` row no longer reaches it; disabling that row is a no-op |
+| A preset row resolves `name` against the **declaring plugin's `baseUrl`** — the host installation inside `app.asar` — not against the profile | `profile/node_modules/@deepseek-ai/dsh-compaction-basic` no longer shadows the shipped summarizer |
+
+The engine's own `preset takeover` check reports this (see `warnOnPresetTakeover`):
+it names every preset that kept the summarizer.
+
+**The 0.3.0 install: override the preset row and give it an absolute path.**
+The loader converts a Windows drive-letter `name` into a `file:` URL
+(`cordis-plugin-loader`), so a preset row can load this package straight from the
+profile while its host imports still resolve through the loader's installation
+layer:
+
+```yaml
+# cordis.patch.yml — one entry per preset that must use this engine
+- id: preset-ptc
+  name: '@deepseek-ai/dsh-agent-preset'
+  config:
+    id: ptc
+    order: 3
+    plugins:
+      # … the preset's full child list, unchanged …
+      - id: compaction
+        name: cordis:group
+        group: true
+        isolate:
+          compaction: true
+          toolResultPruner: true
+        config:
+          - id: compaction-basic
+            name: 'C:\Users\<you>\.dsh\profiles\<profile>\node_modules\@deepseek-ai\dsh-compaction-basic\src\index.js'
+          - id: command-compact
+            name: '@deepseek-ai/dsh-command-compact'
+          - id: tool-recall
+            name: 'C:\Users\<you>\.dsh\profiles\<profile>\node_modules\@deepseek-ai\dsh-compaction-basic\src\tool.js'
+          - id: command-recall
+            name: 'C:\Users\<you>\.dsh\profiles\<profile>\node_modules\@deepseek-ai\dsh-compaction-basic\src\command.js'
+          - id: tool-result-pruner
+            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+```
+
+Two things a preset override needs that the alias method did not:
+
+- **The whole child list.** A profile patch keyed by the preset row's `id`
+  replaces `config.plugins` completely; it does not merge. Copy the shipped list
+  from the preset's `patch.yml` and change only the compaction rows.
+- **`isolate` copied verbatim.** Dropping `compaction: true` leaks the service
+  out of the preset realm and the mount fails.
+
+Verify the same way as above — `provider` on `compaction/summary` must read
+`dsh-compaction-vcc` with no `llmStreamCall`.
+
 #### How to check
 
 **Step 1: how many copies, and at what versions.**

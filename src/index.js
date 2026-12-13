@@ -582,6 +582,24 @@ export class InstantCompactionEngine extends CompactionEngine {
    * summarizer while the recall tools keep working. Check once after the
    * registry settles and warn loudly instead of failing silently.
    *
+   * ⚠️ 2026-12-13 — confirmed on host 0.3.0-rc.1, where the isolation became
+   * total and the alias install stopped working on its own:
+   *
+   * - 0.3.0 moved the compaction engine INSIDE each agent preset
+   *   (`presets/*.patch.yml` in `dsh-web-app`), so `cordis.patch.yml`'s
+   *   host-plane `disabled: true` no longer reaches it. Disabling the
+   *   `compaction-basic` row in the profile patch is a no-op on 0.3.0.
+   * - A preset row resolves its `name` against the declaring plugin's
+   *   `baseUrl` — the host installation under `app.asar` — NOT against the
+   *   profile. `profile/node_modules/@deepseek-ai/dsh-compaction-basic`
+   *   therefore no longer shadows the shipped summarizer the way it did on
+   *   0.2.x, and the alias install silently keeps the model summarizer.
+   * - Working install on 0.3.0: override the preset row itself and give it an
+   *   absolute path. The loader turns a Windows drive-letter `name` into a
+   *   `file:` URL (`cordis-plugin-loader`), so the preset row loads this
+   *   package directly from the profile and its host imports still resolve
+   *   through the loader's installation layer.
+   *
    * The registry is optional: a host with no `agentPresets` service has no
    * preset overrides, so this engine is authoritative and no warning is due.
    * @param ctx - engine context.
