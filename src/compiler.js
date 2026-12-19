@@ -707,7 +707,30 @@ function fitCappedNewestEntry(header, body, seq, available) {
     return out;
   };
   if (body.length === 0) return header;
-  const tokens = tokenize(body);
+  // `tokenize` works on UTF-16 code units (it has no `u` flag), so an emoji or
+  // any other astral character arrives as two tokens: a high surrogate then a
+  // low surrogate. Slicing on those tokens would hand the model half a
+  // character (a lone surrogate that renders as garbage). Pair adjacent
+  // surrogate halves into one unit before indexing words; the token estimate
+  // of the rendered text is unchanged.
+  const rawTokens = tokenize(body);
+  const tokens = [];
+  for (let index = 0; index < rawTokens.length; index += 1) {
+    const token = rawTokens[index];
+    const next = rawTokens[index + 1];
+    if (
+      token.length === 1 &&
+      isHighSurrogate(token.charCodeAt(0)) &&
+      next !== undefined &&
+      next.length === 1 &&
+      isLowSurrogate(next.charCodeAt(0))
+    ) {
+      tokens.push(token + next);
+      index += 1;
+    } else {
+      tokens.push(token);
+    }
+  }
   const wordIndexes = [];
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index].trim().length > 0) wordIndexes.push(index);
@@ -1264,6 +1287,45 @@ export function compileRegion(nodes, config) {
         entries[entries.length - 1] = { seq: newest.seq, text: hard.text, kind: newest.kind };
       }
       result.stats.tokens = entries.reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
+    }
+  }
+  // ── Tail guard for caps that never reach the over-cap block above ─────────
+  // The rescale loop can land on a total that already fits `maxTokens` while
+  // the newest prose entry was cut head-only by `truncateTokens` — its tail
+  // (usually the closing question) silently gone. That happened whether or
+  // not this cap level happened to overshoot first: cap 64 kept the tail only
+  // because it had tripped the over-cap branch earlier, while 80, 96, 128
+  // stayed inside the cap and shipped the head-only cut. The promise "the
+  // newest content always survives" must not depend on which side of the
+  // threshold a particular `maxTokens` lands. Give that entry the same
+  // filtered head+tail treatment as the last resort, bounded by the budget
+  // the entry actually received (`available`), so this step never raises
+  // `stats.tokens` past its pre-guard value. `capped` is not changed here: it
+  // stays true exactly when the cap forced rescaling or dropping.
+  const guarded = result.entries[result.entries.length - 1];
+  if (guarded !== undefined && (guarded.kind === "text" || guarded.kind === "reasoning")) {
+    const tailCut = guarded.text.endsWith(`...(truncated from ${seqRef(guarded.seq)})`);
+    const alreadyRebuilt = guarded.text.includes(`[seq ${guarded.seq}: middle elided — recall]`);
+    const guardedNode = nodes.find((candidate) => candidate.seq === guarded.seq);
+    if (guardedNode !== undefined && tailCut && !alreadyRebuilt) {
+      const fullText = projectUnboundedNewestEntry(nodes, config);
+      if (fullText.length > 0) {
+        const othersTokens = result.entries
+          .slice(0, -1)
+          .reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
+        const available = Math.min(config.maxTokens - othersTokens, estimateEntryTokens(guarded.text));
+        const headerLine = `[${roleLabelOf(guardedNode.message)}]\n`;
+        const header = guarded.text.startsWith(headerLine) ? headerLine : "";
+        const body = header.length > 0 && fullText.startsWith(headerLine)
+          ? fullText.slice(headerLine.length)
+          : fullText;
+        result.entries[result.entries.length - 1] = {
+          seq: guarded.seq,
+          text: fitCappedNewestEntry(header, body, guarded.seq, available),
+          kind: guarded.kind
+        };
+        result.stats.tokens = result.entries.reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
+      }
     }
   }
   return { ...result, capped };

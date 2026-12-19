@@ -531,6 +531,185 @@ test("last-resort excerpt never resurrects collapsed checkpoint-injected bodies"
   assert.doesNotMatch(text, /runtime-memory-file/);
 });
 
+/** Build the five-tool-pair + closing-message fixture used by the cap tests. */
+function capFixture(closingText) {
+  const nodes = [];
+  let seq = 1;
+  for (let step = 1; step <= 5; step += 1) {
+    nodes.push({ seq: seq++, message: { role: "user", content: [{ type: "text", text: `question ${step} ${"word ".repeat(60)}` }], source: { kind: "user" } } });
+    nodes.push({ seq: seq++, message: { role: "assistant", content: [{ type: "tool-call", id: `c${step}`, name: "read", arguments: `{"file_path":"f${step}.js"}` }], source: { provider: "p", model: "m" } } });
+    nodes.push({ seq: seq++, message: { role: "tool", content: [{ type: "text", text: `result body ${step} ${"data ".repeat(120)}` }] } });
+  }
+  nodes.push({ seq: seq++, message: { role: "user", content: [{ type: "text", text: closingText }], source: { kind: "user" } } });
+  return nodes;
+}
+
+test("newest prose keeps its head and closing tail at every cap above the marker floor", () => {
+  // Regression for the caps that never tripped the over-cap branch: between
+  // the floor and the point where the per-block rescale already fits, the
+  // newest entry was cut head-only by `truncateTokens` while `stats.tokens`
+  // stayed within `maxTokens`. Cap 64 kept the question only because that
+  // level happened to overshoot first; 80, 96 and 128 stayed inside the cap
+  // and lost it. The tail must survive at every such cap, not just the ones
+  // that overshoot.
+  const nodes = capFixture(`CLOSING_QUESTION_HEAD ${"please confirm the final answer ".repeat(80)} CLOSING_QUESTION_TAIL`);
+  const budget = { ...CONFIG, maxTokens: 64, textTokens: 512, userTextTokens: 1024, toolCallTokens: 128, toolResultExcerptTokens: 256 };
+  let checked = 0;
+  for (let maxTokens = 56; maxTokens <= 128; maxTokens += 1) {
+    const { entries, stats } = compileRegion(nodes, { ...budget, maxTokens });
+    assert.ok(stats.tokens <= maxTokens, `maxTokens=${maxTokens}: tokens ${stats.tokens} over cap`);
+    const last = entries[entries.length - 1];
+    assert.equal(last.seq, 16, `maxTokens=${maxTokens}: newest entry stays last`);
+    assert.match(last.text, /CLOSING_QUESTION_TAIL/, `maxTokens=${maxTokens}: closing tail survives`);
+    assert.match(last.text, /\[seq 16: middle elided — recall\]/, `maxTokens=${maxTokens}: shared marker names the source`);
+    checked += 1;
+  }
+  assert.ok(checked > 0);
+  // The exact cap that used to lose the tail under the cap.
+  for (const maxTokens of [80, 96, 128]) {
+    const { entries } = compileRegion(nodes, { ...budget, maxTokens });
+    const last = entries[entries.length - 1];
+    assert.match(last.text, /CLOSING_QUESTION_TAIL/, `cap ${maxTokens} keeps the closing question`);
+    assert.match(last.text, /^\[user\]\n/, "role header is preserved");
+  }
+});
+
+test("issue #1 fixture keeps the closing question at every cap above its marker floor", () => {
+  // The reporter's exact message shape and budgets, swept across the whole
+  // 8..400 range. Below the marker floor the result may hold only the marker;
+  // the only loss of the closing question allowed there is when the fixed
+  // header + marker cannot fit the cap at all.
+  const nodes = [];
+  for (let i = 0; i < 5; i += 1) {
+    nodes.push({ seq: 1 + i * 2, message: { role: "assistant", content: [{ type: "tool-call", id: `c${i}`, name: "read", arguments: JSON.stringify({ file_path: `f${i}.js` }) }] } });
+    nodes.push({ seq: 2 + i * 2, message: { role: "tool", toolCallId: `c${i}`, content: [{ type: "text", text: `output of f${i} `.repeat(20) }] } });
+  }
+  nodes.push({ seq: 11, message: { role: "user", content: [{ type: "text", text: `status report ${"background ".repeat(300)}Should I record this in the notes?` }] } });
+  const config = {
+    textTokens: 200, userTextTokens: 200, toolCallTokens: 8, toolResultExcerptTokens: 16,
+    includeReasoning: false, stripNoiseXml: false, noisePatterns: [], hideTools: []
+  };
+  const question = "Should I record this in the notes?";
+  for (let maxTokens = 38; maxTokens <= 400; maxTokens += 1) {
+    const { entries, stats } = compileRegion(nodes, { ...config, maxTokens });
+    assert.ok(stats.tokens <= maxTokens, `maxTokens=${maxTokens}: tokens ${stats.tokens} over cap`);
+    const last = entries[entries.length - 1];
+    assert.match(last.text, new RegExp(question.replace("?", "\\?")), `maxTokens=${maxTokens}: closing question survives`);
+    assert.match(last.text, /\[seq 11: middle elided — recall\]/, `maxTokens=${maxTokens}: marker present`);
+  }
+});
+
+test("a cap below the fixed marker floor is the only place the question can drop out", () => {
+  // Explicitly documents the floor: header + `[seq 11: middle elided — recall]`
+  // alone cost more than tiny caps can hold. At the first cap where the marker
+  // itself fits, the closing tail must already be back.
+  const nodes = [];
+  for (let i = 0; i < 5; i += 1) {
+    nodes.push({ seq: 1 + i * 2, message: { role: "assistant", content: [{ type: "tool-call", id: `c${i}`, name: "read", arguments: JSON.stringify({ file_path: `f${i}.js` }) }] } });
+    nodes.push({ seq: 2 + i * 2, message: { role: "tool", toolCallId: `c${i}`, content: [{ type: "text", text: `output of f${i} `.repeat(20) }] } });
+  }
+  nodes.push({ seq: 11, message: { role: "user", content: [{ type: "text", text: `status report ${"background ".repeat(300)}Should I record this in the notes?` }] } });
+  const config = { textTokens: 200, userTextTokens: 200, toolCallTokens: 8, toolResultExcerptTokens: 16, includeReasoning: false, stripNoiseXml: false, noisePatterns: [], hideTools: [] };
+  const at38 = compileRegion(nodes, { ...config, maxTokens: 38 });
+  assert.match(at38.entries[at38.entries.length - 1].text, /Should I record this in the notes\?/);
+  const at30 = compileRegion(nodes, { ...config, maxTokens: 30 });
+  assert.ok(at30.entries[at30.entries.length - 1].text.endsWith("notes?"), "below the normal budgets, the tail still keeps the words that fit");
+  const at24 = compileRegion(nodes, { ...config, maxTokens: 24 });
+  assert.equal(at24.entries[at24.entries.length - 1].text, "[user]\n[seq 11: middle elided — recall]", "at 24 tokens only the fixed header and marker fit");
+});
+
+test("the tail guard must not enlarge a truncated entry past the budget it already had", () => {
+  // One node, a single per-block budget, and a total cap that fits after
+  // rescaling: the rewritten entry must not grow tokens relative to the
+  // head-only cut it replaces.
+  const nodes = [{ seq: 1, message: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: `HEAD ${"visible prose ".repeat(120)} TAIL_MARKER?` }] } }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 64 });
+  const last = entries[entries.length - 1];
+  assert.ok(stats.tokens <= 64, `tokens ${stats.tokens} <= 64`);
+  assert.match(last.text, /TAIL_MARKER\?/, "closing question kept");
+});
+
+test("tail guard keeps every configured filter applied", () => {
+  // includeReasoning: false, hideTools, stripNoiseXml, elideSourceKinds and
+  // elideCheckpointInjectedBodies all ran on the filtered projection; the
+  // guard takes its ends from that same projection, never the raw source.
+  {
+    const nodes = [{ seq: 1, message: { role: "assistant", content: [
+      { type: "reasoning", text: `HIDDEN_REASONING ${"secret thought ".repeat(80)}` },
+      { type: "text", text: `VISIBLE_ANSWER ${"visible answer ".repeat(80)} TAIL_SENTINEL` }
+    ] } }];
+    const { entries } = compileRegion(nodes, { ...CONFIG, maxTokens: 64, includeReasoning: false });
+    const text = entries.map((entry) => entry.text).join("\n");
+    assert.doesNotMatch(text, /HIDDEN_REASONING/);
+    assert.match(text, /TAIL_SENTINEL/);
+  }
+  {
+    const nodes = [{ seq: 1, message: { role: "assistant", content: [
+      { type: "text", text: `VISIBLE_TEXT ${"assistant prose ".repeat(80)} TAIL_SENTINEL` },
+      { type: "tool-call", id: "c1", name: "secret_tool", arguments: '{"api_key":"SECRET_ARG_VALUE"}' }
+    ] } }];
+    const { entries } = compileRegion(nodes, { ...CONFIG, maxTokens: 64, hideTools: ["secret_tool"] });
+    const text = entries.map((entry) => entry.text).join("\n");
+    assert.doesNotMatch(text, /SECRET_ARG_VALUE/);
+    assert.doesNotMatch(text, /secret_tool/);
+    assert.match(text, /TAIL_SENTINEL/);
+  }
+  {
+    const nodes = [{ seq: 1, message: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: `VISIBLE_PROSE ${"please answer ".repeat(80)}<system-reminder>SECRET_NOISE ${"noise payload ".repeat(120)}</system-reminder>` }] } }];
+    const { entries } = compileRegion(nodes, { ...CONFIG, maxTokens: 64, stripNoiseXml: true });
+    const text = entries.map((entry) => entry.text).join("\n");
+    assert.doesNotMatch(text, /SECRET_NOISE/);
+    assert.doesNotMatch(text, /noise payload/);
+  }
+  {
+    const nodes = [{ seq: 1, message: { role: "user", source: { kind: "agent-instructions" }, content: [{ type: "text", text: `SECRET_INJECTED ${"injected body ".repeat(160)}` }] } }];
+    const { entries } = compileRegion(nodes, { ...CONFIG, maxTokens: 64, elideSourceKinds: ["agent-instructions"] });
+    const text = entries.map((entry) => entry.text).join("\n");
+    assert.doesNotMatch(text, /SECRET_INJECTED/);
+    assert.match(text, /seq 1/);
+  }
+});
+
+test("head+tail cut never splits an emoji or other astral character", () => {
+  // `tokenize` works on UTF-16 code units: an emoji is a high+low surrogate
+  // pair. The fitter must treat the pair as one indivisible unit so a cut
+  // never leaves a lone surrogate in the checkpoint.
+  const loneSurrogates = (text) => {
+    let count = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+        else count += 1;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+  const cases = [
+    ["mid-emoji", `word 😀 ${" tailword".repeat(5)}`, 14],
+    ["emoji tail", `${"HEADWORD "}${"word ".repeat(200)}${"😀".repeat(300)}`, 40],
+    ["emoji only", "😀".repeat(400), 30],
+    ["emoji at head", `😀 started text ${"word ".repeat(300)}`, 30],
+    ["musical symbol", `${"HEADWORD "}${"note ".repeat(200)}${"𝄞".repeat(200)}`, 30],
+    ["mixed scripts", `hello 😀😀😀 ${"中文也来了😀😀 ".repeat(100)} end𝄞`, 50]
+  ];
+  for (const [label, text, cap] of cases) {
+    for (let maxTokens = 8; maxTokens <= cap + 60; maxTokens += 1) {
+      const { entries, stats } = compileRegion([{ seq: 1, message: { role: "user", source: { kind: "user" }, content: [{ type: "text", text }] } }], { ...CONFIG, maxTokens });
+      assert.ok(stats.tokens <= maxTokens || maxTokens <= 37, `${label}@${maxTokens}: tokens ${stats.tokens} exceed cap`);
+      for (const entry of entries) {
+        assert.equal(loneSurrogates(entry.text), 0, `${label}@${maxTokens}: lone surrogate in ${JSON.stringify(entry.text.slice(0, 160))}`);
+      }
+    }
+  }
+  // The exact minimal pair that used to come out as `\ud83d`.
+  const { entries } = compileRegion([{ seq: 1, message: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: `word 😀${" tailword".repeat(5)}` }] } }], { ...CONFIG, maxTokens: 14 });
+  assert.equal(loneSurrogates(entries[entries.length - 1].text), 0);
+});
+
 test("joinCompiledEntries keeps tool runs compact and separates groups", () => {
   const entries = [
     { seq: 1, text: "[user]\nquestion", kind: "text" },
