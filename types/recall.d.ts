@@ -7,6 +7,12 @@
 export declare const DEFAULT_MAX_RECALL_TOKENS: number;
 /** Widest single range accepted from one selection. */
 export declare const MAX_RECALL_SPAN: number;
+/**
+ * Widest total selection width accepted from one input, in seqs. Every range
+ * is capped individually at {@link MAX_RECALL_SPAN}, and this caps their sum
+ * arithmetically before `expandSelections` materializes anything.
+ */
+export declare const MAX_RECALL_TOTAL: number;
 
 /** One inclusive seq range parsed from a selection string. */
 export interface SeqSelection {

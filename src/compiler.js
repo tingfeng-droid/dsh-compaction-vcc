@@ -645,6 +645,110 @@ export function excerptToolResult(text, budget, ref) {
   return `${head.text}\n...(elided from ${ref})\n${tail.text}`;
 }
 
+/**
+ * Role label a node's compiled entry is headed with; checkpoint nodes are
+ * harness framing and display as `system` (see `compileNodes`).
+ * @param message - source node message.
+ * @returns the role label.
+ */
+function roleLabelOf(message) {
+  if (message.role === "user" && isCheckpointSource(message.source)) return "system";
+  return message.role;
+}
+
+/**
+ * The newest entry's fully-filtered text with block budgets removed.
+ *
+ * The cap's last resort must excerpt the SAME projection the compiler built —
+ * after `includeReasoning`, `hideTools`, `stripNoiseXml`, `elideSourceKinds`
+ * and `elideCheckpointInjectedBodies` have been applied — never the raw source
+ * message: re-reading the raw node resurrects text those options deliberately
+ * removed. Truncation never adds or drops entries, so re-running `compileNodes`
+ * with unbounded block budgets yields the newest entry's full filtered text.
+ * @param nodes - ordered `{ seq, message }` projections.
+ * @param config - resolved compiler configuration.
+ * @returns the untruncated newest entry text (possibly empty).
+ */
+function projectUnboundedNewestEntry(nodes, config) {
+  const compiled = compileNodes(nodes, { ...config, debug: false }, {
+    textTokens: Number.MAX_SAFE_INTEGER,
+    userTextTokens: Number.MAX_SAFE_INTEGER,
+    toolCallTokens: Number.MAX_SAFE_INTEGER,
+    toolResultExcerptTokens: Number.MAX_SAFE_INTEGER
+  });
+  const last = compiled.entries[compiled.entries.length - 1];
+  return last === undefined ? "" : last.text;
+}
+
+/**
+ * Rebuild the newest entry as a head+tail excerpt sized to fit `available`
+ * tokens — the cap minus every other entry, measured with
+ * {@link estimateEntryTokens}, the same sum `stats.tokens` reports.
+ *
+ * One word of the head is reserved when it fits, then the tail grows to fill
+ * the rest: the end of the newest text (usually a closing question) is what
+ * recency protects, while the reserved word still marks the start and grows
+ * only into leftover slack. One `[seq N: middle elided — recall]` marker names
+ * the source for both ends. If `available` cannot even cover the header plus
+ * that marker, that floor is returned; `compileRegion` documents why.
+ * @param header - role header line (ends in newline) or empty.
+ * @param body - filtered body text to excerpt.
+ * @param seq - durable seq of the newest entry.
+ * @param available - entry token budget.
+ * @returns the rebuilt entry text.
+ */
+function fitCappedNewestEntry(header, body, seq, available) {
+  const marker = `[seq ${seq}: middle elided — recall]`;
+  const render = (head, tail) => {
+    let out = header;
+    if (head.length > 0) out += `${head}\n`;
+    out += marker;
+    if (tail.length > 0) out += `\n${tail}`;
+    return out;
+  };
+  if (body.length === 0) return header;
+  const tokens = tokenize(body);
+  const wordIndexes = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].trim().length > 0) wordIndexes.push(index);
+  }
+  const wordCount = wordIndexes.length;
+  const headSlice = (count) => (count <= 0 ? "" : tokens.slice(0, wordIndexes[count - 1] + 1).join(""));
+  const tailSlice = (count) => (count <= 0 ? "" : tokens.slice(wordIndexes[wordCount - count]).join(""));
+  const fits = (text) => estimateEntryTokens(text) <= available;
+  // Keep the very start of the newest text (one word) when it fits, then fill
+  // the rest with the longest tail that fits: recency protects the end (a
+  // closing question), while the head still marks where the text began.
+  const headCount = wordCount > 0 && fits(render(headSlice(1), "")) ? 1 : 0;
+  let tailCount = 0;
+  let low = 0;
+  let high = wordCount - headCount;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (fits(render(headSlice(headCount), tailSlice(mid)))) {
+      tailCount = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  // Grow the head into whatever discrete fitting slack remains with the tail
+  // fixed; this never trades away tail words.
+  let grownHead = headCount;
+  low = headCount;
+  high = wordCount - tailCount;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (fits(render(headSlice(mid), tailSlice(tailCount)))) {
+      grownHead = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return render(headSlice(grownHead), tailSlice(tailCount));
+}
+
 // ── the region compiler ────────────────────────────────────────────────────
 
 const CHECKPOINT_PREAMBLE = "This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.";
@@ -1007,6 +1111,15 @@ const BUDGET_FLOORS = Object.freeze({
 const LOW_VALUE_KINDS = new Set(["result", "tool", "media", "note"]);
 
 /**
+ * Entry kind of the elision-summary markers Phase A/B unshift. Markers are
+ * deliberately NOT in {@link LOW_VALUE_KINDS}: Phase A spares them, and
+ * Phase B drops them last (soft preference — they are skipped while any
+ * other droppable entry remains), so the provenance they carry survives the
+ * cap the same way the entries they describe were sacrificed for it.
+ */
+const MARKER_KIND = "marker";
+
+/**
  * Scale ONLY the conversation-text budgets toward a total cap, never below
  * the per-key floor. Tool-call rows stay one-liners at their configured
  * budget: conversation shrinks first, tool rows are sacrificed whole by the
@@ -1036,7 +1149,18 @@ function seqRangeOf(dropped) {
  * the oldest low-value rows (tool/result/media/note) are front-elided first,
  * and only then the oldest remaining entries — so the conversation's words
  * survive elision before its logs do. The newest entries always survive —
- * recency is the value ranking, as in VCC chunking.
+ * recency is the value ranking, as in VCC chunking. When even elision cannot fit
+ * the cap, the newest entry is excerpted head+tail from its unbounded filtered
+ * projection (the normal compiler pipeline, never the raw message) behind an
+ * explicit `[seq N: middle elided — recall]` marker, sized to the measured
+ * total so its tail (usually the closing question) is never silently lost.
+ *
+ * Cap floor: every entry is measured with {@link estimateEntryTokens}, and the
+ * last resort sizes the newest excerpt so the sum stays within `maxTokens`.
+ * The only case that can exceed it is a `maxTokens` below the floor of the
+ * surviving elision markers plus the newest entry's role header and
+ * `[seq N: …]` marker — there is no smaller representation of those pointers,
+ * so the cap cannot be met below that floor.
  * @param nodes - ordered `{ seq, message }` projections.
  * @param config - resolved compiler configuration.
  * @returns `{ entries, stats, capped }` — `capped` records cap enforcement.
@@ -1075,13 +1199,19 @@ export function compileRegion(nodes, config) {
     if (toolRows.length > 0) {
       capped = true;
       result.stats.elidedToolRows += toolRows.length;
-      entries.unshift({ seq: toolRows[0].seq, text: `[${toolRows.length} tool/result entries elided: ${seqRangeOf(toolRows)}]`, kind: "note" });
+      entries.unshift({ seq: toolRows[0].seq, text: `[${toolRows.length} tool/result entries elided: ${seqRangeOf(toolRows)}]`, kind: MARKER_KIND });
       result.stats.tokens += estimateEntryTokens(entries[0].text);
     }
     const elided = [];
     const droppedCheckpoints = [];
     while (entries.length > 1 && result.stats.tokens > config.maxTokens) {
-      const dropped = entries.shift();
+      // Elision-summary markers drop last (soft preference): skip them while
+      // any other droppable entry remains, so the provenance stays readable.
+      // The newest entry (last position) is never dropped — recency is the
+      // value ranking, and the last resort below excerpts it instead.
+      const index = entries.findIndex((entry, position) => position < entries.length - 1 && entry.kind !== MARKER_KIND);
+      if (index === -1) break;
+      const dropped = entries.splice(index, 1)[0];
       result.stats.tokens -= estimateEntryTokens(dropped.text);
       elided.push(dropped);
       if (dropped.kind === "checkpoint") droppedCheckpoints.push(dropped);
@@ -1098,14 +1228,42 @@ export function compileRegion(nodes, config) {
         const ref = ordinal === undefined ? `@ seq ${dropped.seq}` : String(ordinal);
         markerLines.push(`[checkpoint ${ref}]`);
       }
-      entries.unshift({ seq: elided[0].seq, text: markerLines.join("\n"), kind: "note" });
+      entries.unshift({ seq: elided[0].seq, text: markerLines.join("\n"), kind: MARKER_KIND });
       result.stats.tokens += estimateEntryTokens(entries[0].text);
     }
-    if (result.stats.tokens > config.maxTokens && entries.length === 1) {
+    if (result.stats.tokens > config.maxTokens && entries.length > 0) {
+      // Last resort: elision markers make the old `entries.length === 1` guard
+      // unreachable, so rebuild the NEWEST entry (never a marker) whenever the
+      // cap still binds. The excerpt comes from the unbounded filtered
+      // projection of the newest entry — never the raw source message — so
+      // every configured filter still applies, and it is sized against the
+      // measured total so the newest tail (usually the closing question)
+      // survives and `stats.tokens` stays within `maxTokens` (bar the
+      // documented floor: header + marker + surviving elision markers).
       capped = true;
-      const hard = truncateTokens(entries[0].text, Math.max(8, config.maxTokens - 4), "total cap");
-      entries[0] = { seq: entries[0].seq, text: hard.text, kind: entries[0].kind };
-      result.stats.tokens = estimateEntryTokens(entries[0].text);
+      const newest = entries[entries.length - 1];
+      const node = nodes.find((candidate) => candidate.seq === newest.seq);
+      const source = projectUnboundedNewestEntry(nodes, config);
+      const othersTokens = entries
+        .slice(0, -1)
+        .reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
+      const available = config.maxTokens - othersTokens;
+      if (source.length > 0 && node !== undefined) {
+        const headerLine = `[${roleLabelOf(node.message)}]\n`;
+        const header = newest.text.startsWith(headerLine) ? headerLine : "";
+        const body = header.length > 0 && source.startsWith(headerLine)
+          ? source.slice(headerLine.length)
+          : source;
+        entries[entries.length - 1] = {
+          seq: newest.seq,
+          text: fitCappedNewestEntry(header, body, newest.seq, available),
+          kind: newest.kind
+        };
+      } else {
+        const hard = truncateTokens(newest.text, Math.max(8, available), "total cap");
+        entries[entries.length - 1] = { seq: newest.seq, text: hard.text, kind: newest.kind };
+      }
+      result.stats.tokens = entries.reduce((total, entry) => total + estimateEntryTokens(entry.text), 0);
     }
   }
   return { ...result, capped };
