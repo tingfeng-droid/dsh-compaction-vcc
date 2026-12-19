@@ -45,12 +45,13 @@ export interface CompilerConfig extends CompileBudgets {
  * elision-priority kind. Kinds order the cap-elision passes: `result`, `tool`,
  * `media`, and `note` rows are dropped before `text`, `reasoning`, and
  * `checkpoint` rows, so conversation text survives a shrinking checkpoint
- * before the tool logs do.
+ * before the tool logs do. `marker` is the summary line a pass unshifts
+ * (`[N entries elided: …]`); it drops last, after every other droppable row.
  */
 export interface CompileEntry {
     seq: number;
     text: string;
-    kind: 'text' | 'reasoning' | 'tool' | 'result' | 'media' | 'note' | 'checkpoint';
+    kind: 'text' | 'reasoning' | 'tool' | 'result' | 'media' | 'note' | 'checkpoint' | 'marker';
 }
 
 export interface CompileStats {

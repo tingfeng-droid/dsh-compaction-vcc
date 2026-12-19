@@ -374,6 +374,163 @@ test("compileRegion leaves a [checkpoint N] line when a prior checkpoint is elid
   assert.doesNotMatch(withOrdinals.entries[0].text, /prior checkpoint word/);
 });
 
+test("compileRegion exposes the newest entry head+tail from its filtered source under the cap", () => {
+  // Upstream issue #1 shape: five tool pairs followed by a closing message,
+  // under a cap that still binds after both elision passes. The elision
+  // markers make the old `entries.length === 1` last-resort guard unreachable,
+  // so the over-cap checkpoint shipped with the newest tail silently
+  // head-truncated. The newest entry must instead keep both ends from its
+  // filtered projection behind an explicit marker naming its seq, while
+  // `stats.tokens` stays within `maxTokens`.
+  const nodes = [];
+  let seq = 1;
+  for (let step = 1; step <= 5; step += 1) {
+    nodes.push({ seq: seq++, message: { role: "user", content: [{ type: "text", text: `question ${step} ${"word ".repeat(60)}` }], source: { kind: "user" } } });
+    nodes.push({ seq: seq++, message: { role: "assistant", content: [
+      { type: "tool-call", id: `c${step}`, name: "read", arguments: `{"file_path":"f${step}.js"}` }
+    ], source: { provider: "p", model: "m" } } });
+    nodes.push({ seq: seq++, message: { role: "tool", content: [{ type: "text", text: `result body ${step} ${"data ".repeat(120)}` }] } });
+  }
+  const closingSeq = seq;
+  nodes.push({ seq: seq++, message: { role: "user", content: [
+    { type: "text", text: `HEADMARK ${"please confirm the final answer ".repeat(80)} TAILMARK` }
+  ], source: { kind: "user" } } });
+  const { entries, stats, capped } = compileRegion(nodes, { ...CONFIG, maxTokens: 64 });
+  assert.equal(capped, true);
+  assert.ok(stats.tokens <= 64, `tokens ${stats.tokens} within cap ${64}`);
+  // Elision-summary markers survive Phase B (they drop last).
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.match(text, /tool\/result entries elided/);
+  assert.match(text, /earlier entries elided/);
+  // The newest entry keeps both ends behind an explicit marker naming its seq.
+  const last = entries[entries.length - 1];
+  assert.equal(last.seq, closingSeq);
+  assert.match(last.text, /HEADMARK/);
+  assert.match(last.text, /TAILMARK/);
+  assert.match(last.text, new RegExp(`\\[seq ${closingSeq}: middle elided`));
+});
+
+test("compileRegion keeps the closing question intact on the issue #1 cap-40 fixture", () => {
+  const nodes = [];
+  for (let step = 0; step < 5; step += 1) {
+    nodes.push({ seq: 1 + step * 2, message: { role: "assistant", content: [{ type: "tool-call", id: `c${step}`, name: "read", arguments: JSON.stringify({ file_path: `f${step}.js` }) }] } });
+    nodes.push({ seq: 2 + step * 2, message: { role: "tool", toolCallId: `c${step}`, content: [{ type: "text", text: `output of f${step} `.repeat(20) }] } });
+  }
+  nodes.push({ seq: 11, message: { role: "user", content: [{ type: "text", text: `status report ${"background ".repeat(300)}Should I record this in the notes?` }], source: { kind: "user" } } });
+  const config = {
+    textTokens: 200, userTextTokens: 200, toolCallTokens: 8, toolResultExcerptTokens: 16,
+    maxTokens: 40, includeReasoning: false, stripNoiseXml: false, noisePatterns: [], hideTools: []
+  };
+  const { entries, stats, capped } = compileRegion(nodes, config);
+  assert.equal(capped, true);
+  assert.ok(stats.tokens <= config.maxTokens, `tokens ${stats.tokens} <= ${config.maxTokens}`);
+  const last = entries[entries.length - 1];
+  assert.equal(last.seq, 11);
+  assert.match(last.text, /Should I record this in the notes\?/);
+  assert.match(last.text, /\[seq 11: middle elided — recall\]/);
+});
+
+test("last-resort excerpt respects includeReasoning: false", () => {
+  const nodes = [{
+    seq: 1,
+    message: {
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: `REASONINGLEAK ${"hidden thought ".repeat(200)}` },
+        { type: "text", text: `ANSWERBODY ${"answer words ".repeat(200)} ANSWERMARK` }
+      ],
+      source: { provider: "p", model: "m" }
+    }
+  }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 24, includeReasoning: false });
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.ok(stats.tokens <= 24, `tokens ${stats.tokens} <= 24`);
+  assert.doesNotMatch(text, /REASONINGLEAK/);
+  assert.match(text, /ANSWERMARK/);
+});
+
+test("last-resort excerpt respects hideTools", () => {
+  const nodes = [{
+    seq: 1,
+    message: {
+      role: "assistant",
+      content: [
+        { type: "tool-call", id: "c1", name: "job_kill", arguments: '{"job_id":"HIDDENARGVALUE"}' },
+        { type: "text", text: `ANSWERBODY ${"answer words ".repeat(200)} ANSWERMARK` }
+      ],
+      source: { provider: "p", model: "m" }
+    }
+  }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 24, hideTools: ["job_kill"] });
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.ok(stats.tokens <= 24, `tokens ${stats.tokens} <= 24`);
+  assert.doesNotMatch(text, /HIDDENARGVALUE/);
+  assert.doesNotMatch(text, /job_kill/);
+  assert.match(text, /ANSWERMARK/);
+});
+
+test("last-resort excerpt respects stripNoiseXml", () => {
+  const nodes = [{
+    seq: 1,
+    message: {
+      role: "user",
+      content: [{
+        type: "text",
+        text: `<system-reminder>NOISELEAK ${"noise body ".repeat(200)}</system-reminder> REALBODY ${"prose ".repeat(200)} TAILMARK`
+      }],
+      source: { kind: "user" }
+    }
+  }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 24, stripNoiseXml: true });
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.ok(stats.tokens <= 24, `tokens ${stats.tokens} <= 24`);
+  assert.doesNotMatch(text, /NOISELEAK/);
+  assert.doesNotMatch(text, /noise body/);
+  assert.match(text, /TAILMARK/);
+});
+
+test("last-resort excerpt never resurrects an elided source block", () => {
+  const nodes = [{
+    seq: 1,
+    message: {
+      role: "user",
+      content: [{ type: "text", text: `SOURCELEAK ${"injected instructions ".repeat(300)}` }],
+      source: { kind: "agent-instructions" }
+    }
+  }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 16, elideSourceKinds: ["agent-instructions"] });
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.ok(stats.tokens <= 16, `tokens ${stats.tokens} <= 16`);
+  assert.doesNotMatch(text, /SOURCELEAK/);
+  assert.match(text, /seq 1/);
+});
+
+test("last-resort excerpt never resurrects collapsed checkpoint-injected bodies", () => {
+  const snapshot = [
+    "[MNEMON] Search Documents for substantial project records.",
+    "",
+    "MNEMON RUNTIME MEMORY SNAPSHOT",
+    "",
+    "USER.md (user profile)",
+    '<runtime-memory-file name="USER.md">',
+    `SNAPSHOTLEAK ${"memory body ".repeat(200)}`,
+    "</runtime-memory-file>"
+  ].join("\n");
+  const nodes = [{
+    seq: 1,
+    message: {
+      role: "user",
+      content: [{ type: "text", text: `prior checkpoint prose\n\n${snapshot}\n\ncheckpoint TAILMARK` }],
+      source: { kind: "compact-checkpoint", compactionId: "x" }
+    }
+  }];
+  const { entries, stats } = compileRegion(nodes, { ...CONFIG, maxTokens: 24, elideCheckpointInjectedBodies: true });
+  const text = entries.map((entry) => entry.text).join("\n");
+  assert.ok(stats.tokens <= 24, `tokens ${stats.tokens} <= 24`);
+  assert.doesNotMatch(text, /SNAPSHOTLEAK/);
+  assert.doesNotMatch(text, /runtime-memory-file/);
+});
+
 test("joinCompiledEntries keeps tool runs compact and separates groups", () => {
   const entries = [
     { seq: 1, text: "[user]\nquestion", kind: "text" },
