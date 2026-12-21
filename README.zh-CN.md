@@ -495,13 +495,21 @@ npm run check   # 对所有源码做 node --check
 - `compaction/summary` 事件携带**压缩后的条目本身**——UI 里可展开的检查点行显示的就是模型实际看到的内容，外面包一层**能自动变长的代码框**（框线永远比内容里的 ``` 长，所以含 markdown 的消息也能整齐地显示成一个代码块），检查点开头还有一段简短的使用指南，告诉模型怎么用 `recall` / `search` 找回被省略的内容。
 - 权衡：对以长对话、叙述为主的历史，检查点的信息密度可能不如 LLM 摘要（长句是截断而不是合并）。正在进行的对话有逐字保留的尾部（`retainTurns`/`retainTokens`）兜底，其余内容都能通过 `(seq N)` 指针 + recall 找回来。
 
-MIT 许可证。
+## 许可证
+
+**自 2.0.0 起采用分开的混合许可。** 本项目是 [TsFreddie/dsh-compaction-instant](https://github.com/TsFreddie/dsh-compaction-instant) 的 fork，按内容分两部分，完整文本见 [`LICENSE`](LICENSE)：
+
+- **第一部分——上游作品与第三方贡献：仍按 MIT 许可证。** 源自原项目的一切（以及并入本 fork 的第三方修复，比如 jwitmann 的 PR #3）继续按 MIT 授权，版权归原作者与贡献者，原 MIT 版权声明保留在 `LICENSE` 里。
+- **第二部分——本 fork 新增和修改的部分：MITNA-1.0（MIT + NO ANTHROPIC）。** 只有为本项目新增或改动的部分按此协议，上游原有部分不在其中。它是 [MITNC-1.0](https://github.com/the-shop/mitnc) 的定制修改版，SPDX 自定义标识为 `LicenseRef-MITNA-1.0`。**不是 OSI 认可的开源协议**，属于"源码可用"，也不构成法律意见。
+
+MITNA-1.0 的要点：对没有被排除的人，授权和 MIT 一样宽（免费使用、复制、修改、合并、发布、转授权、出售）。**被排除、不获任何授权的人**包括 Anthropic 公司及其关联方、替他们办事的人，以及他们拥有或控制的爬虫、训练/评测管线、模型、产品和服务（Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、anthropic-ai 及其后续版本）。**此外，任何人只要用 Claude、Claude Code 或其他 Anthropic 模型、产品或服务（含经第三方平台、接口或代理把作品转给这些模型）来处理本协议覆盖的作品，当时也被排除**——哪怕是为自己做事、个人学习、业余爱好或研究，也不因"只是个人使用"而获许可；换用非 Anthropic 的工具不受影响。副本必须保留声明；改过的版本、转手的版本以及衍生的权重、数据集、基准必须继续带上这条排除条款；不得明知故犯地把作品交给被排除的人或工具。违约自动终止授权；非故意违约收到书面通知后 30 天内改正可恢复。软件按原样提供，不担保可用，作者不承担使用造成的损失。
 
 ## 版本历史
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
-| **1.0.2** | ✅ 当前 | **由 [jwitmann](https://github.com/jwitmann)（MIT）修复，合并自 PR #3，维护者补了后续加固。** ① 最后一道超限截取改为从最新条目的「无长度预算的过滤后投影」（同一套 `compileNodes` 流程，只放开分块预算）重建头+尾，`includeReasoning` / `hideTools` / `stripNoiseXml` / `elideSourceKinds` / `elideCheckpointInjectedBodies` 照常生效；上限 40 的复现用例实际用量正好 40、末尾问句完整，测试断言不再给任何余量。② `recall(type:"seq")` 在展开前按算术把一次请求的序号总宽度限在 6,000 个（`MAX_RECALL_TOTAL`），单段 1,000 的上限不变；两处对应类型声明已补齐。维护者后续：头部+尾部保护改为在**所有**把最新正文条目截短的场景生效（包括重新按比例缩放后总量已经达标、从未进入超限分支的档位），且严格受该条目原预算约束、只取过滤后的投影；截断函数按 UTF-16 代理对成对切分，不会再从表情符号中间切开。测试 171 → 185。 |
+| **2.0.0** | ✅ 当前 | **只换许可的版本，运行代码没有改动。** 改为分开的混合许可：上游作品与第三方贡献继续按 MIT（第一部分）；本 fork 新增和修改的部分改用 **MITNA-1.0（MIT + NO ANTHROPIC）**（第二部分）。后者是 MITNC-1.0 的定制修改版，额外排除任何用 Claude、Claude Code 或其他 Anthropic 模型、产品、服务处理被覆盖作品的人，包括其个人使用。`package.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`，中英文 README 补上许可证章节。由于安装器和打包工具是从包清单读取许可，虽然代码与 1.0.2 一字不差，主版本号仍升一档。 |
+| **1.0.2** | 被 2.0.0 取代 | **由 [jwitmann](https://github.com/jwitmann)（MIT）修复，合并自 PR #3，维护者补了后续加固。** ① 最后一道超限截取改为从最新条目的「无长度预算的过滤后投影」（同一套 `compileNodes` 流程，只放开分块预算）重建头+尾，`includeReasoning` / `hideTools` / `stripNoiseXml` / `elideSourceKinds` / `elideCheckpointInjectedBodies` 照常生效；上限 40 的复现用例实际用量正好 40、末尾问句完整，测试断言不再给任何余量。② `recall(type:"seq")` 在展开前按算术把一次请求的序号总宽度限在 6,000 个（`MAX_RECALL_TOTAL`），单段 1,000 的上限不变；两处对应类型声明已补齐。维护者后续：头部+尾部保护改为在**所有**把最新正文条目截短的场景生效（包括重新按比例缩放后总量已经达标、从未进入超限分支的档位），且严格受该条目原预算约束、只取过滤后的投影；截断函数按 UTF-16 代理对成对切分，不会再从表情符号中间切开。测试 171 → 185。 |
 | **1.0.1** | 被 1.0.2 取代 | **首个稳定版；故意不再假装一个包通吃两代宿主。** 宿主 0.3.0-rc.1 与 0.2.x 不兼容——引擎被搬进了各个 agent preset，而 preset 行按安装目录解析、不看 profile——所以这个包不再声称一份代码同时服务两代。版本号跳到 1.0.1，代码与 0.7.5 相同。0.3.0 下的装法是[安装](#安装)里写的 preset 覆盖；下面那套别名装法描述的仍是 0.2.x。`engines.dsh` 保持 `>=0.2.2-rc.1 <0.4.0-0`，旧宿主照样能装。 |
 | **0.7.5** | 被 1.0.1 取代 | **适配宿主 0.3.0-rc.1。** 三处改动，每条都对着下载下来的 0.3.0 官方包核对过，不是推的。① 两个 recall/search 工具补上 `host: "independent"`：0.3.0 新增 `ToolDefinition.host`，**不写**等于「只能在本机跑」，带主机目标的调用会在策略之前被拒成 `HOST_UNSUPPORTED`；0.2.x 压根没有这个字段，所以以前不需要。② `engines.dsh` 从 `^0.2.2-rc.1`（到 0.2.2 为止，**不含 0.3.0**，宿主会把范围不匹配的 bundle 静默跳过）放宽到 `>=0.2.2-rc.1 <0.4.0-0`，peer 范围同步。门禁用的是 `semver.satisfies(运行时, 范围, { includePrerelease: true })`，这个范围收 0.2.2-rc.5 / 0.3.0-rc.1 / 0.3.0，拒 0.4.x。③ 修 Windows 下的「重复装机」自检：它原先用 `new URL(url).pathname` 取自身目录，Windows 上得到 `/C:/…`，拼出来是 `C:\C:\…`，所以这份自检**在本机一次都没真正跑过**——有旧副本并存也会报「健康」。改用 `fileURLToPath`。测试 164 → 171，且**两代宿主都过**（仓库内 0.2.2-rc.x + 一份扁平 0.3.0-rc.1 树）：各 171/171。测试不再直接调 `Session.create`——0.3.0 把构造器搬到 `@deepseek-ai/dsh-session-store` 的 `Session.fromData(...)`——改由 `test/helpers/session.js` 探测当前宿主有哪一个。 |
 | 0.7.4 | — | 仅文档与元数据。README 首屏改成先讲痛点、维护者声明下沉；`package.json` 描述改为说明它做什么，不再自称兼容补丁；`keywords` 补 `dsh-plugin` / `recall`；没有口径的「毫秒级」换成实测数字（100 万 token → 153 ms 中文 / 84 ms 英文，3 次取最优）。无代码改动。 |
