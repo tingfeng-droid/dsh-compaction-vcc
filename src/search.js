@@ -61,9 +61,9 @@ export function searchSession(session, patternSource, config) {
   let totalMatches = 0;
   let budget = maxTokens;
   let truncated = false;
-  for (let seq = 0; seq < events.length; seq += 1) {
-    const event = events[seq];
-    if (event === undefined || event.seq !== seq) continue;
+  for (const event of events) {
+    if (event === null || event === undefined || !Number.isInteger(event.seq)) continue;
+    const seq = event.seq;
     const message = typeof session.deriveEventMessage === "function" ? session.deriveEventMessage(event) : null;
     const body = message !== null
       ? projectMessageText(message)

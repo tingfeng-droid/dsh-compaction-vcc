@@ -60,7 +60,7 @@ function completeCodePointAtEnd(text) {
 function completeCodePointAtStart(text) {
   return isLowSurrogate(text.charCodeAt(0)) ? text.slice(1) : text;
 }
-const ANSI_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+const ANSI_RE = /\x1B(?:\][\s\S]*?(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
 const CTRL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /**
@@ -274,7 +274,7 @@ export const DEFAULT_NOISE_PATTERNS = [
 export function compileNoisePatterns(sources) {
   return sources.map((source, index) => {
     try {
-      return new RegExp(source, "s");
+      return new RegExp(source, "gs");
     } catch (error) {
       throw new Error(`noisePatterns[${index}] (${JSON.stringify(source)}) is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -290,7 +290,14 @@ export function compileNoisePatterns(sources) {
  */
 export function stripNoiseXml(text, patterns) {
   let out = text;
-  for (const pattern of patterns) out = out.replace(pattern, "");
+  for (const pattern of patterns) {
+    // `resolveConfig()` deep-freezes compiled noise patterns, making `lastIndex`
+    // read-only on global RegExps; clone frozen global matchers so replace works.
+    const matcher = pattern.global && Object.isFrozen(pattern)
+      ? new RegExp(pattern.source, pattern.flags)
+      : pattern;
+    out = out.replace(matcher, "");
+  }
   out = out.replace(NOISE_UNWRAP_RE, "");
   return out.trim();
 }
