@@ -747,8 +747,13 @@ export class InstantCompactionEngine extends CompactionEngine {
       const agent = this.overflowAgents.get(session);
       if (agent !== undefined) this.overflowRetries.delete(agent);
     }));
-    disposers.push(ctx.on("agent/request-error", async ({ agent, failure, signal }, next) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();
+    disposers.push(ctx.on("agent/request-finish", async ({ agent, reason, signal }, next) => {
+      // Host 0.4 replaced the former error event with `agent/request-finish`,
+      // dispatched after every request attempt. Only a failed or aborted attempt can
+      // be an overflow; successful finishes (stop/tool-calls/max-tokens, which
+      // carry no failure) always pass through.
+      const failed = reason?.kind === "error" || reason?.kind === "aborted";
+      if (!failed || reason.failure?.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();
       this.overflowAgents.set(agent.session, agent);
       const target = routedTarget(agent.session);
       if (target === undefined) return next();
