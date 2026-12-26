@@ -486,7 +486,7 @@ const MEMORY_BLOCK_JOINER = /^\s*(?:MEMORY\.md \(working reference\)|USER\.md \(
  * Guards the truncation case: a block cut mid-way loses its closing tag, and
  * without this the span would swallow the conversation that follows.
  */
-const MEMORY_ROLE_HEAD = /\n\[(?:user|assistant|tool)\]\s*\n/;
+const MEMORY_ROLE_HEAD = /\n\[(?:user|assistant|system|tool)\]\s*\n/;
 
 /**
  * Marker text the host puts inside a REAL rules/index wrapper. Prose that only
