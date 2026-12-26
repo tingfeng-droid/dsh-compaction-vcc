@@ -123,12 +123,12 @@ All fields optional; defaults shown.
 |---|---|---|
 | `thresholdRatio` | `0.5` | Fraction of the routed model's context window that triggers automatic compaction |
 | `retainTurns` | `1` | Preferred complete recent turns kept verbatim (automatic and manual `/compact`); never overrides the ceiling |
-| `retainTokens` | `5120` | **Hard** retained-region token ceiling: older whole turns are added only while the total fits, and when the latest turn alone exceeds it, only the fitting suffix of that turn is kept |
+| `retainTokens` | `20480` | **Hard** retained-region token ceiling: older whole turns are added only while the total fits, and when the latest turn alone exceeds it, only the fitting suffix of that turn is kept |
 | `auto` | `true` | Register `agent/pre-step` pressure and `agent/request-finish` overflow recovery |
-| `checkpointCap` | `65536` | Total budget for one compiled checkpoint (compiler tokens): a checkpoint compiled from a smaller span stays near-lossless, a larger one elides down to this cap |
+| `checkpointCap` | `393216` | Total budget for one compiled checkpoint (compiler tokens): a checkpoint compiled from a smaller span stays near-lossless, a larger one elides down to this cap |
 | `maxTokens` / `checkpointScale` | `8192` / `0.1` | **Deprecated** — accepted for drop-in compatibility but **ignored**: the budget is the cap alone (no floor, no proportional scaling) |
-| `textTokens` | `512` | Budget per assistant text block |
-| `userTextTokens` | `1024` | Budget per user text block |
+| `textTokens` | `8192` | Budget per assistant text block |
+| `userTextTokens` | `16384` | Budget per user text block |
 | `toolCallTokens` | `128` | Budget per tool-call one-liner (never rescaled — see the elision rules) |
 | `toolResultExcerptTokens` | `256` | Accepted for compatibility; **inert** — tool results no longer occupy entries |
 | `includeReasoning` | `false` | Keep reasoning blocks in the checkpoint |
@@ -153,11 +153,11 @@ The engine exposes a **user-owned settings namespace** (`compaction-vcc`) on eve
 
 | Field | Meaning |
 |---|---|
-| `checkpointCap` | Total compiler-token budget for one checkpoint (default 65536) |
+| `checkpointCap` | Total compiler-token budget for one checkpoint (default 393216) |
 | `auto` | Register automatic between-step compaction |
 | `thresholdRatio` | Context-window fraction that triggers automatic compaction (default `0.5`) |
 | `retainTurns` | Preferred complete recent turns kept verbatim (default `1`) |
-| `retainTokens` | **Hard** retained-token ceiling: whole turns (or, when the latest turn is larger, a fitting suffix of it) never exceed it (default `5120`) |
+| `retainTokens` | **Hard** retained-token ceiling: whole turns (or, when the latest turn is larger, a fitting suffix of it) never exceed it (default `20480`) |
 
 Everything else (`modelPolicies`, `toolArgTools`, `debug`, `debugLogPath`, the deprecated `maxTokens`/`checkpointScale`, …) stays cordis-config-only. The settings layer never breaks the engine: every settings write is re-validated by the full config resolver before it is persisted, and non-exposed entry fields keep their composed values. Without a settings service the engine behaves exactly as before (composition entry only).
 
