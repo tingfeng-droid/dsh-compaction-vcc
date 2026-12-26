@@ -131,7 +131,7 @@ elideCheckpointInjectedBodies: true
 | `toolResultExcerptTokens` | `256` | 仅为兼容官方配置而接受；**不起作用**——工具结果本来就不占位置 |
 | `includeReasoning` | `false` | 是否在检查点里保留推理过程 |
 | `stripNoiseXml` | `true` | 是否去掉用户文本里配置的噪音标签 |
-| `noisePatterns` | 见 compiler | 噪音标签的正则来源，按 `s` 模式匹配 |
+| `noisePatterns` | 见 compiler | 噪音标签的正则来源，按 `gs` 模式匹配 |
 | `toolKeyFields` | 内置 | 额外的"工具名 → 参数里的关键字段"映射，用于单行展示 |
 | `toolArgTools` | 见 compiler | 白名单：这些工具的关键参数会显示在单行里（`read`/`write`/`edit`/`glob`/`grep`/`bash`/`shell`/`web_search`/`skill`/`subagent`/…）；其余工具只显示名字 |
 | `hideTools` | — | 完全从检查点里去掉的内部管理工具 |

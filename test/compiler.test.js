@@ -75,6 +75,16 @@ test("stripNoiseXml removes configured wrappers and unwraps command tags", () =>
   assert.equal(stripped, "keep me  tail xy");
 });
 
+test("stripNoiseXml strips every repeated noise block in one text, not just the first", () => {
+  const text = "keep1 <system-reminder>one</system-reminder> middle <system-reminder>two\nlines</system-reminder><system-reminder>three</system-reminder> keep2";
+  const stripped = stripNoiseXml(text, CONFIG.noisePatterns);
+  assert.equal(stripped, "keep1  middle  keep2");
+  // Production config (resolveConfig) deep-freezes patterns; global replace must
+  // not write lastIndex on a frozen RegExp or leak lastIndex across calls.
+  const frozen = Object.freeze(compileNoisePatterns(["<system-reminder>.*?</system-reminder>"]));
+  assert.equal(stripNoiseXml(text, frozen), stripNoiseXml(text, frozen));
+});
+
 test("compileNoisePatterns rejects invalid regexes with the index", () => {
   assert.throws(() => compileNoisePatterns(["("]), /noisePatterns\[0\].*not a valid regular expression/);
 });
