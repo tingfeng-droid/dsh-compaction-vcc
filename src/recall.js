@@ -103,7 +103,9 @@ export function parseSeqSpec(input) {
  */
 export function projectMessageText(message) {
   const parts = [];
+  if (!message || !Array.isArray(message.content)) return "";
   for (const block of message.content) {
+    if (!block || typeof block !== "object") continue;
     switch (block.type) {
       case "text":
         if (block.text !== undefined && block.text.length > 0) parts.push(sanitize(block.text));
