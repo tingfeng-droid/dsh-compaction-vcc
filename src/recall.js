@@ -190,10 +190,11 @@ export function resolveRecallReference(session, type, id) {
   const raw = String(id ?? "").trim();
   if (type === "seq") return parseSeqSpec(raw);
   if (type === "result") {
-    const token = raw.replace(/^\((.*)\)$/u, "$1").trim().replace(/^result\s+/iu, "");
+    const token = raw.replace(/^\((.*)\)$/u, "$1").trim().replace(/^(?:result|seq)\s+/iu, "");
     const match = /^(\d+)$/u.exec(token);
     if (match === null) return { selections: [], errors: [`invalid result reference "${id}" (expected a seq like "3" or "result 3")`] };
     const seq = Number(match[1]);
+    if (!Number.isSafeInteger(seq) || seq < 1) return { selections: [], errors: [`invalid result seq "${id}" (must be a positive safe integer)`] };
     const event = sessionEventAt(session, seq);
     if (event === undefined || event.seq !== seq) return { selections: [], errors: [`result seq ${seq} not found in this session`] };
     if (event.type !== "tool/result") return { selections: [], errors: [`seq ${seq} is not a tool result (it is ${event.type})`] };
@@ -204,6 +205,7 @@ export function resolveRecallReference(session, type, id) {
     const bySeq = /^seqs?\s+(\d+)$/iu.exec(token);
     if (bySeq !== null) {
       const seq = Number(bySeq[1]);
+      if (!Number.isSafeInteger(seq) || seq < 1) return { selections: [], errors: [`invalid checkpoint seq "${id}" (must be a positive safe integer)`] };
       const event = sessionEventAt(session, seq);
       if (event === undefined || event.seq !== seq) return { selections: [], errors: [`checkpoint seq ${seq} not found in this session`] };
       if (!isCheckpointSource(event.data?.source)) return { selections: [], errors: [`seq ${seq} is not a checkpoint node`] };
@@ -258,7 +260,7 @@ export function recallSession(session, selections, config) {
     const message = typeof session.deriveEventMessage === "function" ? session.deriveEventMessage(event) : null;
     const body = message !== null
       ? `[seq ${seq}: ${message.role}]\n${projectMessageText(message)}`
-      : `[seq ${seq}: ${event.type}]\n${JSON.stringify(event.data).slice(0, maxRecallTokens * 4)}`;
+      : `[seq ${seq}: ${event.type}]\n${JSON.stringify(event.data ?? null).slice(0, maxRecallTokens * 4)}`;
     const kept = truncateTokens(body, budget, "recall budget");
     budget -= estimateEntryTokens(kept.text);
     if (kept.truncated) truncated = true;
