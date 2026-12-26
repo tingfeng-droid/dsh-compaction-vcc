@@ -133,7 +133,7 @@ All fields optional; defaults shown.
 | `toolResultExcerptTokens` | `256` | Accepted for compatibility; **inert** — tool results no longer occupy entries |
 | `includeReasoning` | `false` | Keep reasoning blocks in the checkpoint |
 | `stripNoiseXml` | `true` | Strip configured noise wrappers from user text |
-| `noisePatterns` | see compiler | Noise XML regex sources, applied with the `s` flag |
+| `noisePatterns` | see compiler | Noise XML regex sources, applied with the `gs` flags |
 | `toolKeyFields` | built-ins | Extra tool-name → argument-field map for one-liners |
 | `toolArgTools` | see compiler | Whitelist whose key argument renders in the one-liner (`read`/`write`/`edit`/`glob`/`grep`/`bash`/`shell`/`web_search`/`skill`/`subagent`/…); every other tool is name-only |
 | `hideTools` | — | Bookkeeping tools dropped from the checkpoint entirely |

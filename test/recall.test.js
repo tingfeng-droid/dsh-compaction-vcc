@@ -164,6 +164,37 @@ test("projectMessageText keeps reasoning and raw tool arguments", () => {
   assert.match(text, /\[image\]/);
 });
 
+test("projectMessageText tolerates null content and null blocks in recall and search", () => {
+  assert.equal(projectMessageText(null), "");
+  assert.equal(projectMessageText(undefined), "");
+  assert.equal(projectMessageText({ role: "user" }), "");
+  assert.equal(projectMessageText({ role: "user", content: null }), "");
+  assert.equal(projectMessageText({ role: "user", content: "plain string" }), "");
+  assert.equal(projectMessageText({ role: "user", content: [null, undefined, 42, { type: "text", text: "kept" }] }), "kept");
+
+  const events = [
+    { type: "user/message", seq: 0, data: {} },
+    { type: "user/message", seq: 1, data: {} },
+    { type: "user/message", seq: 2, data: {} }
+  ];
+  const projected = [
+    { role: "user", content: null },
+    { role: "user", content: [null, { type: "text", text: "healthy needle" }] },
+    { role: "user", content: [{ type: "text", text: "healthy tail" }] }
+  ];
+  const session = {
+    snapshotEvents: () => events,
+    eventAt: (seq) => events.find((event) => event.seq === seq),
+    deriveEventMessage: (event) => projected[event.seq]
+  };
+  const recalled = recallSession(session, [{ start: 0, end: 2 }], { maxRecallTokens: DEFAULT_MAX_RECALL_TOKENS });
+  assert.equal(recalled.recalled, 3);
+  assert.match(recalled.text, /healthy needle/);
+  assert.match(recalled.text, /healthy tail/);
+  const found = searchSession(session, "healthy", SEARCH_CONFIG);
+  assert.equal(found.totalMatches, 2);
+});
+
 // ── search core ─────────────────────────────────────────────────────────────
 
 test("compileSearchPattern accepts keywords and regexes, case-insensitively", () => {

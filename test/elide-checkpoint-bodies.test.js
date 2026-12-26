@@ -131,6 +131,31 @@ test("a block whose closing tag was truncated does not swallow the turns after i
   assert.ok(result.spans >= 1, "the real snapshot should still collapse");
 });
 
+test("an unclosed memory span stops at a following [system] header, not at the next close tag", () => {
+  const body = [
+    MEMORY_SNAPSHOT_START,
+    "",
+    "USER.md (user profile)",
+    '<runtime-memory-file name="USER.md">',
+    "用户偏好正文",
+    "</runtime-memory-file>",
+    "",
+    "MEMORY.md (working reference)",
+    '<runtime-memory-file name="MEMORY.md">',
+    "工作事实正文…(truncated from seq 900)",
+    "",
+    "[system]",
+    "系统段里的内容，这一段必须留下。",
+    "",
+    '<runtime-memory-file name="OTHER.md">',
+    "后面的记忆正文",
+    "</runtime-memory-file>"
+  ].join("\n");
+  const result = elideCheckpointInjectedBodies(body);
+  assert.ok(result.text.includes("系统段里的内容，这一段必须留下。"), "an elided span ate the [system] section after a truncated memory block");
+  assert.ok(result.text.includes("[system]"), "the [system] header itself was swallowed");
+});
+
 test("two memory snapshots in one body are both collapsed", () => {
   const body = `${SNAPSHOT}\n\n中间对话\n\n${SNAPSHOT}`;
   const result = elideCheckpointInjectedBodies(body);

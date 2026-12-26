@@ -274,7 +274,7 @@ export const DEFAULT_NOISE_PATTERNS = [
 export function compileNoisePatterns(sources) {
   return sources.map((source, index) => {
     try {
-      return new RegExp(source, "s");
+      return new RegExp(source, "gs");
     } catch (error) {
       throw new Error(`noisePatterns[${index}] (${JSON.stringify(source)}) is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -290,7 +290,13 @@ export function compileNoisePatterns(sources) {
  */
 export function stripNoiseXml(text, patterns) {
   let out = text;
-  for (const pattern of patterns) out = out.replace(pattern, "");
+  for (const pattern of patterns) {
+    // Global regexes make String.prototype.replace reset `lastIndex`, which
+    // throws on the frozen RegExp instances produced by resolveConfig's
+    // deepFreeze. Replace with a fresh clone so shared/frozen patterns are
+    // never mutated and no lastIndex state leaks across calls.
+    out = pattern.global ? out.replace(new RegExp(pattern.source, pattern.flags), "") : out.replace(pattern, "");
+  }
   out = out.replace(NOISE_UNWRAP_RE, "");
   return out.trim();
 }
@@ -480,7 +486,7 @@ const MEMORY_BLOCK_JOINER = /^\s*(?:MEMORY\.md \(working reference\)|USER\.md \(
  * Guards the truncation case: a block cut mid-way loses its closing tag, and
  * without this the span would swallow the conversation that follows.
  */
-const MEMORY_ROLE_HEAD = /\n\[(?:user|assistant|tool)\]\s*\n/;
+const MEMORY_ROLE_HEAD = /\n\[(?:user|assistant|system|tool)\]\s*\n/;
 
 /**
  * Marker text the host puts inside a REAL rules/index wrapper. Prose that only
