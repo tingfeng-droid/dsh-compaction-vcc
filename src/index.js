@@ -544,6 +544,7 @@ export class InstantCompactionEngine extends CompactionEngine {
   /** Resolved and validated compaction configuration. */
   config;
   warnedPressureConfigTargets = new Set();
+  warnedRecallToolAgents = new WeakSet();
   overflowRetries = new WeakMap();
   overflowAgents = new WeakMap();
   constructor(ctx, config = {}) {
@@ -981,15 +982,52 @@ export class InstantCompactionEngine extends CompactionEngine {
     }
   }
   /**
+   * Whether both recall and search tools are visible to one agent's scoped tool
+   * set. Preset roots (`tool-registry-native` `allow`) and subagent
+   * `tools.restrict()` filters mask globally registered tools per Agent, so
+   * probe `tools.get(name, agent)` rather than the unscoped host registry.
+   * Fails open to `true` when the context exposes no tool lookup or throws.
+   * @param agent - target agent, or undefined for non-agent callers.
+   * @returns true when both tools are visible (or visibility is unknown).
+   */
+  recallToolsAvailable(agent) {
+    try {
+      const tools = typeof this.ctx.get === "function" ? this.ctx.get("tools") : undefined;
+      if (tools === undefined || typeof tools.get !== "function" || agent === null || typeof agent !== "object") return true;
+      const missing = [];
+      if (tools.get("recall", agent) === undefined) missing.push("recall");
+      if (tools.get("search", agent) === undefined) missing.push("search");
+      if (missing.length === 0) return true;
+      if (!this.warnedRecallToolAgents.has(agent)) {
+        this.warnedRecallToolAgents.add(agent);
+        try {
+          const logger = (typeof this.ctx.get === "function" ? this.ctx.get("logger") : undefined) ?? this.ctx.logger;
+          logger?.warn?.(
+            `compaction-vcc: ${missing.join(" and ")} not visible to this agent's tool set (preset allowlist, subagent toolFilter, or missing tool-recall row) — `
+            + `omitting RECALL_GUIDE from its checkpoints so the model is not told to call hidden tools; expose ${missing.length === 1 ? "that tool" : "both tools"} `
+            + "in preset allowlists/tool filters (and mount the dsh-compaction-vcc/tool row if unmounted) for verbatim history recovery"
+          );
+        } catch {
+          /* a failing logger must never alter guide visibility */
+        }
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  /**
    * Bind the effective token meter, the dynamically dispatched compile hook,
-   * and the checkpoint cap. `checkpointCap` rides along so the checkpoint
-   * footer can name the real ceiling when a compile had to elide content.
+   * the checkpoint cap (`checkpointCap` so the checkpoint footer names the real
+   * ceiling when a compile had to elide content), and per-agent recall/search
+   * tool visibility for checkpoint framing.
    */
   regionDependencies() {
     return {
       meter: this.ctx.tokenMeter,
       checkpointCap: this.config.checkpointCap,
-      compile: (prepared, owner, abort) => this.compile(prepared, owner, abort)
+      compile: (prepared, owner, abort) => this.compile(prepared, owner, abort),
+      recallToolsAvailable: (agent) => this.recallToolsAvailable(agent)
     };
   }
 }

@@ -109,9 +109,9 @@ export declare function excerptToolResult(text: string, budget: number, ref: str
 export declare function entryText(entry: string | CompileEntry): string;
 export declare function compileNodes(nodes: readonly CompileNode[], config: CompilerConfig, budgets?: CompileBudgets): { entries: CompileEntry[]; stats: CompileStats };
 export declare function compileRegion(nodes: readonly CompileNode[], config: CompilerConfig): { entries: CompileEntry[]; stats: CompileStats; capped: boolean };
-export declare function frameCheckpoint(entries: readonly (string | CompileEntry)[], headerLine?: string): { type: 'text'; text: string }[];
+export declare function frameCheckpoint(entries: readonly (string | CompileEntry)[], headerLine?: string, introLine?: string, footerLine?: string | readonly string[], guide?: null): { type: 'text'; text: string }[];
 export declare const CHECKPOINT_PREAMBLE: string;
 export declare const CHECKPOINT_OPEN_TAG: string;
 export declare const CHECKPOINT_CLOSE_TAG: string;
-/** Model-facing guide framed into the head of every checkpoint. */
+/** Model-facing guide framed into the head of checkpoints by default (omitted when recall/search tools are hidden from the agent). */
 export declare const RECALL_GUIDE: string;

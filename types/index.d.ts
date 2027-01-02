@@ -182,6 +182,8 @@ export declare class InstantCompactionEngine extends CompactionEngineBase {
     constructor(ctx: Context, config?: InstantCompactionConfig);
     /** Resolve the total budget for one compiled checkpoint: always `checkpointCap`. */
     effectiveMaxTokens(shadowedTokenCount: number): number;
+    /** Check whether both recall and search tools are visible to an agent's scoped tool set. */
+    recallToolsAvailable(agent: Agent | undefined): boolean;
     /** Compile one priced region with the deterministic compiler; the sole subclass hook. */
     compile(prepared: {
         shadowedSeqs: readonly number[];

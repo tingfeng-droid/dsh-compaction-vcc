@@ -1,16 +1,17 @@
 /**
  * Human-facing notice for a compile that had to drop rows to stay under
  * `checkpointCap`. This is the moment the checkpoint stops being near-lossless,
- * so the footer names the ceiling, what was sacrificed, and the two ways out:
- * start a new conversation, or `recall` the elided layers back.
+ * so the footer names the ceiling and what was sacrificed. The `recall` recovery
+ * pointer is appended only when the agent can call `recall`.
  *
  * Deterministic and model-free like the rest of this backend: the numbers come
  * from the compile stats, never from a summarizer.
  * @param compiled - compile result carrying `stats` and `capped`.
  * @param checkpointCap - configured ceiling in compiler tokens, if known.
+ * @param recallAvailable - false omits the `recall` pointer for hidden-tool agents.
  * @returns one Markdown line appended to the checkpoint footer.
  */
-function buildCapNotice(compiled, checkpointCap) {
+function buildCapNotice(compiled, checkpointCap, recallAvailable = true) {
   const stats = compiled.stats ?? {};
   const parts = [];
   if (stats.elidedToolRows > 0) parts.push(`${stats.elidedToolRows} 条工具结果`);
@@ -18,7 +19,7 @@ function buildCapNotice(compiled, checkpointCap) {
   const dropped = parts.length === 0 ? "部分最旧内容" : `最旧的 ${parts.join(" + ")}`;
   const cap = typeof checkpointCap === "number" && checkpointCap > 0 ? `（上限 ${checkpointCap} tokens）` : "";
   return `⚠️ **上下文已接近上限${cap}**：本次压缩丢弃了 ${dropped}，检查点已不再无损。`
-    + "建议尽快开新对话；旧内容仍可用 `recall` 按 seq 或 `[checkpoint N]` 调回。";
+    + (recallAvailable ? "建议尽快开新对话；旧内容仍可用 `recall` 按 seq 或 `[checkpoint N]` 调回。" : "建议尽快开新对话。");
 }
 
 /**
@@ -333,7 +334,7 @@ export function prepareCompaction(dependencies, session, selection) {
  * guarantee: a checkpoint that would not reduce the surface is rejected.
  * @param dependencies - conversation meter and the compile hook.
  * @param prepared - priced selection snapshot.
- * @param agent - retained for signature parity; the compiler never routes it.
+ * @param agent - agent owning the session; used for scoped recall/search visibility lookup.
  * @param compactionId - owning transaction identity for checkpoint provenance.
  * @param sourceCommandId - initiating manual command, when present.
  * @param signal - optional cancellation signal.
@@ -360,7 +361,12 @@ async function compileCompaction(dependencies, prepared, agent, compactionId, so
   // the point where the checkpoint stopped being near-lossless, so the user is
   // told plainly and given the two ways forward (new conversation, or recall).
   // Always emitted when it happens — a silent elision would read as data loss.
-  const capNoticeLine = compiled.capped !== true ? undefined : buildCapNotice(compiled, dependencies.checkpointCap);
+  // Include RECALL_GUIDE only when both recall and search are visible to this
+  // agent's scoped tool set; defaults to including it when callers supply no hook.
+  const guide = typeof dependencies.recallToolsAvailable === "function" && !dependencies.recallToolsAvailable(agent)
+    ? null
+    : undefined;
+  const capNoticeLine = compiled.capped !== true ? undefined : buildCapNotice(compiled, dependencies.checkpointCap, guide !== null);
   const footerLines = [capNoticeLine, footerLine].filter((line) => line !== undefined);
   const bodyEntries = [
     introLine,
@@ -370,7 +376,7 @@ async function compileCompaction(dependencies, prepared, agent, compactionId, so
   ];
   const summary = [{ type: "text", text: fenceCode(joinCompiledEntries(bodyEntries)) }];
   const checkpointMessage = createUserMessage({
-    content: frameCheckpoint(compiled.entries, headerLine, introLine, footerLines),
+    content: frameCheckpoint(compiled.entries, headerLine, introLine, footerLines, guide),
     source: compactCheckpointSource(compactionId, sourceCommandId)
   });
   const framedTokenCount = dependencies.meter.estimateMessage(checkpointMessage);

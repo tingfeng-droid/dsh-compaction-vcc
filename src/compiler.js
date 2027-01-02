@@ -1400,7 +1400,7 @@ export function joinCompiledEntries(entries) {
 const CHECKPOINT_INTRO_LINE_RE = /^(?:自动压缩|手动 \/compact): 将 \d+ 个节点 \/ ~\d+ tokens 编译为 \d+ 条目 \/ ~\d+ tokens$/u;
 const CHECKPOINT_HEADER_LINE_RE = /^## Compiled checkpoint: \d+ nodes \(seqs \d+-\d+, ~\d+ tokens\) — \d+ entries, ~\d+ tokens compiled$/u;
 const CHECKPOINT_RETENTION_FOOTER_RE = /^尾部原文保留: \d+ 节点 \/ ~\d+ tokens（未被压缩,仍在对话中）$/u;
-const CHECKPOINT_CAP_NOTICE_RE = /^⚠️ \*\*上下文已接近上限(?:（上限 \d+ tokens）)?\*\*：本次压缩丢弃了 .+?，检查点已不再无损。建议尽快开新对话；旧内容仍可用 `recall` 按 seq 或 `\[checkpoint N\]` 调回。$/u;
+const CHECKPOINT_CAP_NOTICE_RE = /^⚠️ \*\*上下文已接近上限(?:（上限 \d+ tokens）)?\*\*：本次压缩丢弃了 .+?，检查点已不再无损。(?:建议尽快开新对话；旧内容仍可用 `recall` 按 seq 或 `\[checkpoint N\]` 调回。|建议尽快开新对话。)$/u;
 
 /**
  * Strip ONE outer framing layer from a prior checkpoint's `message.content`
@@ -1454,9 +1454,10 @@ export function stripPriorCheckpointFraming(content) {
 
 /**
  * Frame compiled entries as the durable replacement checkpoint content:
- * the shared preamble, the recall guide, then one tagged block (guide first,
- * then the optional intro line, the optional header line, the entries, and
- * the optional retention footer). On the NEXT compile, a prior checkpoint's
+ * the shared preamble, the optional recall guide (defaults to `RECALL_GUIDE`),
+ * then one tagged block (guide when present first, then the optional intro line,
+ * the optional header line, the entries, and the optional retention footer).
+ * On the NEXT compile, a prior checkpoint's
  * outer frame/guide/stale lines are stripped by `stripPriorCheckpointFraming`
  * while its body entries are carried verbatim (unless `elidePriorCheckpoints`
  * replaces it with a recall line), so frames never nest across rounds.
@@ -1464,10 +1465,14 @@ export function stripPriorCheckpointFraming(content) {
  * @param headerLine - optional first line summarizing the compiled region.
  * @param introLine - optional first line summarizing the compaction itself.
  * @param footerLine - optional tail line reporting the verbatim retention.
+ * @param guide - pass `null` to omit when the agent cannot call recall/search tools;
+ *   omitted/`undefined` keeps the default `RECALL_GUIDE`. Only omission and the
+ *   default guide are stripped on the next round, not arbitrary custom strings.
  * @returns plain text content blocks.
  */
-export function frameCheckpoint(entries, headerLine, introLine, footerLine) {
-  const body = [RECALL_GUIDE];
+export function frameCheckpoint(entries, headerLine, introLine, footerLine, guide) {
+  const effectiveGuide = guide === undefined ? RECALL_GUIDE : guide;
+  const body = effectiveGuide === null || effectiveGuide === "" ? [] : [effectiveGuide];
   if (introLine !== undefined) body.push(introLine);
   if (headerLine !== undefined) body.push(headerLine);
   body.push(...entries);

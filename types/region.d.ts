@@ -22,6 +22,8 @@ export interface RegionDependencies {
         model: string;
         [key: string]: unknown;
     }>;
+    /** Optional per-agent recall/search visibility check; false omits RECALL_GUIDE. Default includes guide. */
+    recallToolsAvailable?(agent: Agent | undefined): boolean;
 }
 
 /** Priced, validated selection snapshot handed to the compile hook. */
