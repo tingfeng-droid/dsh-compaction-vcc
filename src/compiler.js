@@ -1268,9 +1268,14 @@ export function compileRegion(nodes, config) {
       elided.push(dropped);
       if (dropped.kind === "checkpoint") droppedCheckpoints.push(dropped);
     }
-    if (elided.length > 0) {
-      capped = true;
-      result.stats.elidedRows += elided.length;
+    let phaseBMarkerEntry;
+    const rebuildPhaseBMarker = () => {
+      if (phaseBMarkerEntry !== undefined) {
+        const markerIndex = entries.indexOf(phaseBMarkerEntry);
+        if (markerIndex !== -1) entries.splice(markerIndex, 1);
+        phaseBMarkerEntry = undefined;
+      }
+      if (elided.length === 0) return 0;
       // Dropped prior checkpoints never vanish silently: each leaves a
       // single `[checkpoint N]` line the agent can restore in full via
       // recall(type:"checkpoint", id:"N").
@@ -1280,8 +1285,33 @@ export function compileRegion(nodes, config) {
         const ref = ordinal === undefined ? `@ seq ${dropped.seq}` : String(ordinal);
         markerLines.push(`[checkpoint ${ref}]`);
       }
-      entries.unshift({ seq: elided[0].seq, text: markerLines.join("\n"), kind: MARKER_KIND });
-      result.stats.tokens += estimateEntryTokens(entries[0].text);
+      phaseBMarkerEntry = { seq: elided[0].seq, text: markerLines.join("\n"), kind: MARKER_KIND };
+      entries.unshift(phaseBMarkerEntry);
+      return estimateEntryTokens(phaseBMarkerEntry.text);
+    };
+    let phaseBMarkerTokens = 0;
+    if (elided.length > 0) {
+      capped = true;
+      result.stats.elidedRows += elided.length;
+      phaseBMarkerTokens = rebuildPhaseBMarker();
+      result.stats.tokens += phaseBMarkerTokens;
+    }
+    // Phase B summary-marker unshift happens after the drop loop exits and
+    // can push tokens back over maxTokens while droppable rows remain. Keep
+    // folding non-marker content rows into elided and refreshing the marker
+    // until the budget fits or only markers and the newest entry remain.
+    while (result.stats.tokens > config.maxTokens && entries.length > 1) {
+      const index = entries.findIndex((entry, position) => position < entries.length - 1 && entry.kind !== MARKER_KIND);
+      if (index === -1) break;
+      const dropped = entries.splice(index, 1)[0];
+      const droppedTokens = estimateEntryTokens(dropped.text);
+      elided.push(dropped);
+      if (dropped.kind === "checkpoint") droppedCheckpoints.push(dropped);
+      result.stats.elidedRows += 1;
+      capped = true;
+      const nextMarkerTokens = rebuildPhaseBMarker();
+      result.stats.tokens += nextMarkerTokens - phaseBMarkerTokens - droppedTokens;
+      phaseBMarkerTokens = nextMarkerTokens;
     }
     if (result.stats.tokens > config.maxTokens && entries.length > 0) {
       // Last resort: elision markers make the old `entries.length === 1` guard
