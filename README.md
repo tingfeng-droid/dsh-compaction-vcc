@@ -159,7 +159,7 @@ Every key is optional; "Default" is what you get with no configuration at all.
 | `textTokens` | `8192` | Budget per assistant text block |
 | `userTextTokens` | `16384` | Budget per user text block |
 | `toolCallTokens` | `128` | Budget per tool-call one-liner (never rescaled) |
-| `toolResultExcerptTokens` | `256` | Accepted for compatibility only; **inert** — tool results take no body entries |
+| `toolResultExcerptTokens` | `256` | Token budget per tool-result excerpt entry (head/tail excerpt when over budget; full output stays recoverable via `recall`) |
 | `includeReasoning` | `false` | Keep model reasoning blocks in the checkpoint |
 | `stripNoiseXml` | `true` | Strip common environment/hint wrappers from user text (`noisePatterns` defaults to `<ide_opened_file>`, `<ide_selection>`, `<system-reminder>`, `<command-message>`, `<task-notification>`) |
 | `noisePatterns` | built-ins | Regex sources for noise tags (matched with `gs` flags) |

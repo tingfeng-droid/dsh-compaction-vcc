@@ -22,7 +22,7 @@ export interface ModelPolicyOverride {
     summarizationProvider?: string;
     /** Accepted for drop-in configuration compatibility; inert in this backend. */
     summarizationModel?: string;
-    /** Checkpoint total cap for the exact target (unused by the shared cap). */
+    /** Deprecated — accepted for drop-in compatibility but ignored as checkpoint cap (shared checkpointCap applies). */
     maxTokens?: number;
     compactionRetries?: number;
     maxOverflowRetries?: number;
@@ -37,7 +37,7 @@ export interface InstantCompactionConfig {
     /**
      * **Hard** retained-region token ceiling: older complete turns are added
      * only while the total fits, and when the latest turn alone exceeds it,
-     * only the fitting suffix of that turn is kept. Default 5120.
+     * only the fitting suffix of that turn is kept. Default 20480.
      */
     retainTokens?: number;
     /** Accepted for drop-in configuration compatibility; the backend never routes a model. */
@@ -48,7 +48,7 @@ export interface InstantCompactionConfig {
     maxTokens?: number;
     /** Deprecated — accepted for drop-in compatibility but ignored (no proportional scaling anymore). */
     checkpointScale?: number;
-    /** Total budget for one compiled checkpoint, in compiler tokens. Default 65536. */
+    /** Total budget for one compiled checkpoint, in compiler tokens. Default 393216. */
     checkpointCap?: number;
     /** Automatic compaction retry attempts per threshold crossing. Default 1. */
     compactionRetries?: number;
@@ -57,13 +57,13 @@ export interface InstantCompactionConfig {
     modelPolicies?: ModelPolicyOverride[];
     /** Enable automatic pressure/overflow compaction. Default true. */
     auto?: boolean;
-    /** Per assistant-text-block token budget for the compiled view. Default 512. */
+    /** Per assistant-text-block token budget for the compiled view. Default 8192. */
     textTokens?: number;
-    /** Per user-text-block token budget for the compiled view. Default 1024. */
+    /** Per user-text-block token budget for the compiled view. Default 16384. */
     userTextTokens?: number;
     /** Per tool-call one-liner token budget. Default 128. */
     toolCallTokens?: number;
-    /** Accepted for drop-in compatibility; tool results no longer occupy entries (inert). */
+    /** Per tool-result excerpt budget in tokens (head/tail excerpt when over budget; full output stays one recall away). Default 256. */
     toolResultExcerptTokens?: number;
     /** Keep reasoning blocks in the compiled view. Default false. */
     includeReasoning?: boolean;

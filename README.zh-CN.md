@@ -159,7 +159,7 @@ vcc 随包附带三个入口，专门负责**当前这一个会话**内的回读
 | `textTokens` | `8192` | 单条助手文本的预算 |
 | `userTextTokens` | `16384` | 单条用户文本的预算 |
 | `toolCallTokens` | `128` | 每条工具调用单行的预算（不参与缩放） |
-| `toolResultExcerptTokens` | `256` | 仅为兼容旧配置而接受，**不起作用**——工具结果本来就不占正文条目 |
+| `toolResultExcerptTokens` | `256` | 每条工具结果摘录条目的 token 预算（超预算时首尾摘录；完整输出仍可通过 `recall` 恢复） |
 | `includeReasoning` | `false` | 是否在检查点里保留模型的推理/思考过程 |
 | `stripNoiseXml` | `true` | 去掉用户文本里常见的环境/提示包装（`noisePatterns` 默认含 `<ide_opened_file>`、`<ide_selection>`、`<system-reminder>`、`<command-message>`、`<task-notification>`） |
 | `noisePatterns` | 内置规则 | 噪音标签的正则来源（按 `gs` 标志匹配） |

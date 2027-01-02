@@ -10,7 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 // directory on Windows (resolved to `C:\tmp\...`).
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileNoisePatterns, DEFAULT_ARG_TOOLS, DEFAULT_NOISE_PATTERNS } from "../src/compiler.js";
+import { compileNoisePatterns, compileNodes, DEFAULT_ARG_TOOLS, DEFAULT_NOISE_PATTERNS } from "../src/compiler.js";
 import { resolveCompactSpec, resolveConfig, resolveTargetPolicy, TargetPressureConfigError } from "../src/index.js";
 
 test("resolveConfig applies the documented defaults", () => {
@@ -30,6 +30,48 @@ test("resolveConfig applies the documented defaults", () => {
   assert.equal(config.auto, true);
   assert.equal(config.noisePatterns.length, 5);
   assert.deepEqual(config.modelPolicies, []);
+});
+
+function extractFieldDocs(dtsText) {
+  const docs = new Map();
+  const re = /\/\*\*([\s\S]*?)\*\/\s+(\w+)\?:/g;
+  let m;
+  while ((m = re.exec(dtsText)) !== null) docs.set(m[2], m[1]);
+  return docs;
+}
+
+test("types/index.d.ts documented numeric defaults match resolveConfig", () => {
+  const dts = readFileSync(new URL("../types/index.d.ts", import.meta.url), "utf8");
+  const docs = extractFieldDocs(dts);
+  const defaults = resolveConfig({});
+  for (const key of ["thresholdRatio", "retainTurns", "retainTokens", "checkpointCap", "textTokens", "userTextTokens", "toolCallTokens", "toolResultExcerptTokens", "compactionRetries"]) {
+    const doc = docs.get(key) ?? "";
+    const m = /Default\s+(\d+(?:\.\d+)?)/.exec(doc);
+    assert.ok(m !== null, `${key} doc must state a numeric Default (got: ${doc})`);
+    assert.equal(Number(m[1]), defaults[key], `${key} documented default must match resolveConfig({})`);
+  }
+});
+
+test("toolResultExcerptTokens docs are truthful about active tool-result excerpts", () => {
+  const dts = readFileSync(new URL("../types/index.d.ts", import.meta.url), "utf8");
+  const docs = extractFieldDocs(dts);
+  const tsDoc = docs.get("toolResultExcerptTokens") ?? "";
+  assert.doesNotMatch(tsDoc, /inert|no longer occupy/i, "toolResultExcerptTokens is active: compiler excerpts tool results to it");
+  assert.doesNotMatch(dts, /Checkpoint total cap for the exact target/, "modelPolicies maxTokens is deprecated/inert as checkpoint cap, not a separate cap");
+
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const row = readme.split("\n").find((line) => line.startsWith("| `toolResultExcerptTokens`"));
+  assert.ok(row !== undefined, "README config table must document toolResultExcerptTokens");
+  assert.doesNotMatch(row, /inert/i, "README must not describe toolResultExcerptTokens as inert");
+
+  // Runtime truth: raising toolResultExcerptTokens keeps more of an over-budget tool result.
+  const defaults = resolveConfig({});
+  const longText = "tool output payload block ".repeat(400);
+  const mkNode = () => [{ seq: 1, message: { role: "tool", toolCallId: "c1", content: [{ type: "text", text: longText }] } }];
+  const small = compileNodes(mkNode(), { ...defaults, toolResultExcerptTokens: 40 });
+  const large = compileNodes(mkNode(), { ...defaults, toolResultExcerptTokens: 4000 });
+  assert.equal(small.stats.toolResults, 1);
+  assert.ok(small.entries[0].text.length < large.entries[0].text.length / 2, "toolResultExcerptTokens must bound tool-result excerpt size");
 });
 
 test("resolveConfig rejects unknown keys", () => {

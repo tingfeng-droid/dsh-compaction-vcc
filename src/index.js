@@ -40,9 +40,9 @@ const DEFAULT_RETAIN_TURNS = 1;
  * shadowed span the moment it is injected.
  */
 const DEFAULT_RETAIN_TOKENS = 20480;
-/** Default total cap for one compiled checkpoint, in compiler tokens. */
+/** Legacy drop-in default for deprecated-inert maxTokens (checkpoints use checkpointCap). */
 const DEFAULT_MAX_TOKENS = 8192;
-/** Default scaled-cap fraction of the shadowed token count. */
+/** Legacy drop-in default for deprecated-inert checkpointScale. */
 const DEFAULT_CHECKPOINT_SCALE = 0.1;
 /**
  * Default absolute ceiling for the scaled checkpoint cap.
@@ -797,7 +797,7 @@ export class InstantCompactionEngine extends CompactionEngine {
   }
   /**
    * Resolve the total cap for one compiled checkpoint: always the configured
-   * `checkpointCap` (default 65536 compiler tokens). The old proportional
+   * `checkpointCap` (default 393216 compiler tokens). The old proportional
    * scaling (`checkpointScale`) and floor (`maxTokens`) were removed — a
    * checkpoint either fits under the cap (near-lossless) or elides down to it.
    * @param shadowedTokenCount - retained for subclass override signature
