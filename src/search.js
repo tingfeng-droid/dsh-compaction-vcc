@@ -100,6 +100,44 @@ export class InvalidSearchCursorError extends Error {
   }
 }
 
+/** An `allOf` option that violates the 1-8 non-whitespace literal term bounds. */
+export class InvalidSearchAllOfError extends Error {
+  /**
+   * @param reason - short human-readable explanation of the rejected value.
+   */
+  constructor(reason) {
+    super(`invalid allOf: ${reason}`);
+    this.reason = String(reason);
+  }
+}
+
+/**
+ * Validate and normalize `allOf` terms into lowercase literal substrings.
+ * Checks array length before an indexed loop so huge sparse arrays cannot
+ * allocate filler arrays and sparse holes are rejected as non-strings.
+ * CR is stripped from terms to match `sanitize()`-stripped projected bodies.
+ * @param allOf - raw `options.allOf` value.
+ * @returns lowercase literal terms (length 1-8).
+ */
+function validateAllOf(allOf) {
+  const rule = "must be an array of 1-8 strings of 1-500 characters each";
+  if (!Array.isArray(allOf) || allOf.length < 1 || allOf.length > 8) throw new InvalidSearchAllOfError(rule);
+  const lowered = [];
+  for (let i = 0; i < allOf.length; i += 1) {
+    const term = allOf[i];
+    if (typeof term !== "string" || term.length < 1 || term.length > 500) throw new InvalidSearchAllOfError(rule);
+    const normalized = term.replace(/\r/g, "");
+    if (normalized.trim().length === 0) throw new InvalidSearchAllOfError("terms must not be empty or whitespace-only");
+    lowered.push(normalized.toLowerCase());
+  }
+  return lowered;
+}
+
+/** Shared footer note explaining cross-line `allOf` conjunction and paging repetition. */
+function allOfConjunctionNote(allOfLower, paged) {
+  return `[allOf conjunction: events match pattern AND contain all ${allOfLower.length} literal allOf term(s) somewhere in their body (lines may differ); repeat the same pattern and allOf ${paged ? "(and throughSeq) on any afterSeq follow-up]" : "with afterSeq to page any remaining matches (throughSeq pins the window)]"}`;
+}
+
 /**
  * Compile one search pattern: case-insensitive, Unicode-aware, treated as a
  * regular expression (VCC `--grep` semantics) so keywords work as-is and
@@ -224,8 +262,9 @@ function cutBodyToFit(header, fullBodyText, budget) {
  *   and body lines are indented `  N: `, so `m`-anchored line-start receipt/header
  *   regexes only match real receipts and headers. Unpaged lines stay unchanged.
  */
-function searchSessionPage(session, pattern, positionPattern, maxHits, maxTokens, afterSeq, throughSeq) {
+function searchSessionPage(session, pattern, positionPattern, maxHits, maxTokens, afterSeq, throughSeq, allOfLower = []) {
   const rawEvents = sessionEvents(session);
+  const hasAllOf = allOfLower.length > 0;
   let logMaxSeq = 0;
   for (const event of rawEvents) {
     if (event !== null && event !== undefined && Number.isSafeInteger(event.seq) && event.seq > logMaxSeq) logMaxSeq = event.seq;
@@ -260,6 +299,12 @@ function searchSessionPage(session, pattern, positionPattern, maxHits, maxTokens
   for (const event of events) {
     const seq = event.seq;
     const { message, body } = projectSearchBody(session, event);
+    if (hasAllOf) {
+      // Must run BEFORE the pageFull branch so post-page-full totalMatches/omitted
+      // and nextAfterSeq reflect joint (pattern AND allOf) matches only.
+      const lowerBody = body.toLowerCase();
+      if (!allOfLower.every((term) => lowerBody.includes(term))) continue;
+    }
     const lines = body.split("\n");
     // Single-line kind in paged headers only so newlines in roles/event types cannot spoof line-start receipts;
     // unpaged kind stays raw below to preserve byte-identical legacy output.
@@ -321,6 +366,7 @@ function searchSessionPage(session, pattern, positionPattern, maxHits, maxTokens
   } else {
     lines.push(`[search page incomplete: ${omitted} remaining in seq range (${afterSeq}, ${resolvedThrough}]; no next afterSeq]`);
   }
+  if (hasAllOf) lines.push(allOfConjunctionNote(allOfLower, true));
 
   return {
     pattern: pattern.source,
@@ -351,10 +397,11 @@ function searchSessionPage(session, pattern, positionPattern, maxHits, maxTokens
  * @param session - session-shaped value exposing `snapshotEvents`/`events`.
  * @param patternSource - raw keyword or regex string.
  * @param config - `{ maxSearchHits, maxRecallTokens }`.
- * @param options - optional `{ afterSeq?: number, throughSeq?: number }` cursor options (or null).
+ * @param options - optional `{ afterSeq?: number, throughSeq?: number, allOf?: string[] }` cursor and cross-line literal conjunction options (or null). `allOf` alone does NOT trigger paged mode.
  * @returns unpaged `{ pattern, totalMatches, hits, omitted, truncated, tokens, text }`, plus `throughSeq` and optional `nextAfterSeq` in paged mode.
  * @throws InvalidSearchPatternError when `patternSource` is empty or invalid regex.
  * @throws InvalidSearchCursorError when a provided `afterSeq`/`throughSeq` is not a non-negative safe integer.
+ * @throws InvalidSearchAllOfError when a provided `allOf` is not 1-8 non-whitespace strings of 1-500 chars.
  */
 export function searchSession(session, patternSource, config, options) {
   const pattern = compileSearchPattern(patternSource);
@@ -362,6 +409,9 @@ export function searchSession(session, patternSource, config, options) {
   // Read own properties once into locals (avoids prototype pollution and getter TOCTOU double-reads).
   const rawAfter = Object.hasOwn(opts, "afterSeq") ? opts.afterSeq : undefined;
   const rawThrough = Object.hasOwn(opts, "throughSeq") ? opts.throughSeq : undefined;
+  const rawAllOf = Object.hasOwn(opts, "allOf") ? opts.allOf : undefined;
+  const allOfLower = rawAllOf !== undefined ? validateAllOf(rawAllOf) : [];
+  const hasAllOf = allOfLower.length > 0;
   const paged = rawAfter !== undefined || rawThrough !== undefined;
   if (paged) {
     if (rawAfter !== undefined && (typeof rawAfter !== "number" || !Number.isSafeInteger(rawAfter) || rawAfter < 0)) {
@@ -371,7 +421,7 @@ export function searchSession(session, patternSource, config, options) {
       throw new InvalidSearchCursorError(rawThrough, "throughSeq");
     }
     const afterSeq = rawAfter === undefined ? 0 : rawAfter;
-    return searchSessionPage(session, pattern, new RegExp(pattern.source, "iu"), config.maxSearchHits, config.maxRecallTokens, afterSeq, rawThrough);
+    return searchSessionPage(session, pattern, new RegExp(pattern.source, "iu"), config.maxSearchHits, config.maxRecallTokens, afterSeq, rawThrough, allOfLower);
   }
   const maxHits = config.maxSearchHits;
   const maxTokens = config.maxRecallTokens;
@@ -386,6 +436,10 @@ export function searchSession(session, patternSource, config, options) {
     if (event === null || event === undefined || !Number.isInteger(event.seq)) continue;
     const seq = event.seq;
     const { message, body } = projectSearchBody(session, event);
+    if (hasAllOf) {
+      const lowerBody = body.toLowerCase();
+      if (!allOfLower.every((term) => lowerBody.includes(term))) continue;
+    }
     const matched = matchEventLines(body.split("\n"), pattern, positionPattern);
     if (matched.length === 0) continue;
     totalMatches += 1;
@@ -413,6 +467,7 @@ export function searchSession(session, patternSource, config, options) {
       ? '[some hit lines were windowed around their first match or cut by budget; call recall with type:"seq", id:"<seq>" and optional query:"<literal text>" or offset:<char offset> (follow [window:] next offset to page)]'
       : "[use recall with a (seq N) pointer to restore any hit's full original content]");
   }
+  if (hasAllOf) lines.push(allOfConjunctionNote(allOfLower, false));
   const text = lines.join("\n\n");
   return {
     pattern: pattern.source,

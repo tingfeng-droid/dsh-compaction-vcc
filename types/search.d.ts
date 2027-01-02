@@ -22,12 +22,26 @@ export declare class InvalidSearchCursorError extends Error {
     constructor(value: unknown, name?: string);
 }
 
+/** An `allOf` option that is not 1-8 non-whitespace strings of 1-500 chars each. */
+export declare class InvalidSearchAllOfError extends Error {
+    readonly reason: string;
+    constructor(reason: string);
+}
+
 /** Optional cursor paging options for {@link searchSession}. */
 export interface SearchOptions {
     /** Exclusive non-negative safe integer seq lower bound (defaults to 0 in paged mode). */
     afterSeq?: number;
     /** Inclusive non-negative safe integer seq upper bound for the fixed window (defaults to current log max seq). */
     throughSeq?: number;
+    /**
+     * Optional 1-8 literal (non-regex) substrings of 1-500 chars each (CR stripped,
+     * not whitespace-only, matched by lowercase substring on the full projected
+     * body). An event matches iff `pattern` matches some line AND every `allOf`
+     * term occurs somewhere in its body (lines may differ). Alone, does not
+     * enable cursor paging.
+     */
+    allOf?: string[];
 }
 
 /** One search hit: the durable seq, its kind, and the rendered matched lines. */

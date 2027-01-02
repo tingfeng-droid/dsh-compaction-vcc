@@ -38,7 +38,7 @@
 import { HarnessError } from "@deepseek-ai/dsh-llm";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { DEFAULT_MAX_RECALL_TOKENS, recallSession, resolveRecallReference, validateRecallSeekOptions } from "./recall.js";
-import { DEFAULT_MAX_SEARCH_HITS, InvalidSearchCursorError, InvalidSearchPatternError, searchSession } from "./search.js";
+import { DEFAULT_MAX_SEARCH_HITS, InvalidSearchAllOfError, InvalidSearchCursorError, InvalidSearchPatternError, searchSession } from "./search.js";
 
 export const name = "tool-recall";
 export const inject = ["tools"];
@@ -54,7 +54,7 @@ export function resolveConfig(config = {}) {
 
 const RECALL_DESCRIPTION = "Restore the exact original content of earlier events in THIS conversation by a typed reference. type=\"seq\" with a seq selection id (\"3-7,15\", \"seq 12\", \"seqs 3-7\" — the checkpoint marker forms) restores those events; type=\"result\" with the \"result N\" pointer from a tool-call one-liner (\"result 3\" or \"3\") restores that tool result; type=\"checkpoint\" with an ordinal (\"1\" = oldest, as in a \"[checkpoint N]\" elision line) or a \"seq N\" pointer restores that checkpoint. Default calls return content verbatim up to maxRecallTokens (head-only truncation when budget-limited). For content deeper than one recall budget on a single event — e.g. a match found inside a huge line — pass optional query (literal non-regex substring, 1-500 chars) and/or offset (non-negative char offset into the projected message text) to get a bounded window plus a [window: ... next offset=B] receipt; pass next offset to page sequentially. The durable log is append-only, so recalled content is always original tokens. To find events by keyword or regex instead, use the search tool.";
 
-const SEARCH_DESCRIPTION = "Search THIS conversation's durable event log by keyword or regular expression (case-insensitive, Unicode-aware). Every event ever recorded is searchable, including content elided or truncated by compaction checkpoints — the log is append-only and untouched. Returns the matching events with their (seq N) seq numbers and matching lines; single lines over 800 chars render a compact window around the match labelled [chars A-B of L] (offsets into the sanitized line). Optional cursor paging: pass afterSeq (integer >=0, 0 to start) to page matches in ascending seq order inside a fixed window (seq <= throughSeq; omit throughSeq on first paged call to use current log end, then pass the same throughSeq back so new log appends cannot extend the walk). While the final [search page ...] receipt shows next afterSeq=N, call again with that afterSeq and throughSeq; stop when the final receipt says no next afterSeq. Narrow the pattern when a specific substring is known. If a hit is windowed or cut by budget, call recall with type:\"seq\", id set to the seq number, and optional query (literal text) or offset to seek/page the retained text. Escape regex special characters (e.g. use \\\\( for a literal parenthesis).";
+const SEARCH_DESCRIPTION = "Search THIS conversation's durable event log by keyword or regular expression (case-insensitive, Unicode-aware). Every event ever recorded is searchable, including content elided or truncated by compaction checkpoints — the log is append-only and untouched. Returns the matching events with their (seq N) seq numbers and matching lines; single lines over 800 chars render a compact window around the match labelled [chars A-B of L] (offsets into the sanitized line). Optional cursor paging: pass afterSeq (integer >=0, 0 to start) to page matches in ascending seq order inside a fixed window (seq <= throughSeq; omit throughSeq on first paged call to use current log end, then pass the same throughSeq back so new log appends cannot extend the walk). While the final [search page ...] receipt shows next afterSeq=N, call again with that afterSeq and throughSeq; stop when the final receipt says no next afterSeq. Optional allOf (1-8 literal non-regex substrings, 1-500 chars each, case-insensitive lowercase match) restricts hits to events ALSO containing every allOf term somewhere in their body across different lines (only pattern lines are shown); repeat the same pattern and allOf (and throughSeq) on afterSeq pages. Narrow the pattern when a specific substring is known. If a hit is windowed or cut by budget, call recall with type:\"seq\", id set to the seq number, and optional query (literal text) or offset to seek/page the retained text. Escape regex special characters (e.g. use \\\\( for a literal parenthesis).";
 
 const RECALL_OUTPUT = {
   schema: {
@@ -184,6 +184,11 @@ export function defineSearchTool(resolved) {
       throughSeq: {
         type: "integer",
         description: "Optional non-negative integer inclusive seq upper bound for paged windows (seq <= throughSeq). Omit on first paged call to use current log end."
+      },
+      allOf: {
+        type: "array",
+        items: { type: "string" },
+        description: "Optional 1-8 literal (not regex) non-whitespace substrings of 1-500 chars each (case-insensitive lowercase match). Event must match pattern AND contain every allOf term anywhere in its projected body (different lines allowed; includes [tool-call name] headers). Only pattern-matching lines are rendered; repeat the same pattern and allOf on afterSeq pages."
       }
     },
     output: SEARCH_OUTPUT,
@@ -192,17 +197,21 @@ export function defineSearchTool(resolved) {
       if (agent === undefined) throw new HarnessError("search requires a calling agent with a session", "RECALL_AGENT_REQUIRED");
       let result;
       try {
+        const hasAfter = Object.hasOwn(args, "afterSeq") && args.afterSeq !== undefined;
+        const hasThrough = Object.hasOwn(args, "throughSeq") && args.throughSeq !== undefined;
+        const hasAllOf = Object.hasOwn(args, "allOf") && args.allOf !== undefined;
         result = searchSession(
           agent.session,
           args.pattern,
           resolved,
-          (Object.hasOwn(args, "afterSeq") && args.afterSeq !== undefined) || (Object.hasOwn(args, "throughSeq") && args.throughSeq !== undefined)
-            ? { ...(Object.hasOwn(args, "afterSeq") && args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}), ...(Object.hasOwn(args, "throughSeq") && args.throughSeq !== undefined ? { throughSeq: args.throughSeq } : {}) }
+          hasAfter || hasThrough || hasAllOf
+            ? { ...(hasAfter ? { afterSeq: args.afterSeq } : {}), ...(hasThrough ? { throughSeq: args.throughSeq } : {}), ...(hasAllOf ? { allOf: args.allOf } : {}) }
             : undefined
         );
       } catch (error) {
         if (error instanceof InvalidSearchPatternError) throw new HarnessError(error.message, "SEARCH_INVALID_PATTERN", { cause: error });
         if (error instanceof InvalidSearchCursorError) throw new HarnessError(error.message, "SEARCH_INVALID_CURSOR", { cause: error });
+        if (error instanceof InvalidSearchAllOfError) throw new HarnessError(error.message, "SEARCH_INVALID_ALLOF", { cause: error });
         throw error;
       }
       const base = {

@@ -97,11 +97,12 @@ A single `recall` call returns up to **`maxRecallTokens`** tokens by default (`1
 
 ### Long single lines and deep reads
 
-When one line is hundreds of kilobytes long (minified JS, a long base64 string, a big JSON payload), head-only truncation never reaches a match deep in the line. vcc closes that gap with three tools:
+When one line is hundreds of kilobytes long (minified JS, a long base64 string, a big JSON payload), head-only truncation never reaches a match deep in the line. vcc closes that gap with these tools:
 
 - **Windowed search hits**: a matched line longer than **800** characters renders a compact window around the first match labeled `… [chars A-B of L]` instead of dumping its prefix into the budget.
 - **`recall` with `query` / `offset`**: pass a **literal 1–500 char `query`** (never treated as regex, case-insensitive) or a non-negative character **`offset`**, and `recall` returns a bounded window plus a `[window: ... next offset=B]` receipt. Each seek window is **4800 characters** wide — pass the returned `next offset` to page forward. Omitting both keeps output byte-identical to older releases.
 - **Cursor paging for `search`**: when more matches exist than fit on one page, pass `afterSeq` (exclusive) from the previous page's receipt into the next `search` call (optionally holding `throughSeq` fixed) to walk the rest in seq order. Calls without paging parameters return byte-identical legacy output.
+- **Cross-line `allOf` conjunction for `search`**: pass optional `allOf` (**1–8 literal substrings**, 1–500 chars each, case-insensitive lowercase match — **not regex**) alongside `pattern` to keep only events matching `pattern` on some line **and** containing every `allOf` term somewhere in their body (different lines allowed, including `[tool-call name]` headers). Only `pattern`-matching lines are shown; combine an ID label in `pattern` with other tokens in `allOf` to find rows without fan-out `recall` checks. Repeat the same `pattern` and `allOf` (and `throughSeq`) on `afterSeq` pages. Omitting `allOf` leaves output byte-identical.
 
 ### Prior checkpoints without stacking wrappers
 
