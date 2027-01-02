@@ -105,7 +105,11 @@ export declare function isCheckpointSource(source: unknown): boolean;
  * Returns `content` unchanged when the exact frame shape is absent.
  */
 export declare function stripPriorCheckpointFraming(content: readonly unknown[]): readonly unknown[];
-export declare function excerptToolResult(text: string, budget: number, ref: string): string;
+/**
+ * Head/tail tool-result excerpt with a single `...(elided from {ref})` marker
+ * whose tokens are reserved inside `budget` (non-whitespace tokens).
+ */
+export declare function excerptToolResult(text: string, budget: number, ref?: string): string;
 export declare function entryText(entry: string | CompileEntry): string;
 export declare function compileNodes(nodes: readonly CompileNode[], config: CompilerConfig, budgets?: CompileBudgets): { entries: CompileEntry[]; stats: CompileStats };
 export declare function compileRegion(nodes: readonly CompileNode[], config: CompilerConfig): { entries: CompileEntry[]; stats: CompileStats; capped: boolean };

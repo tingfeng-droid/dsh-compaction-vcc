@@ -221,15 +221,46 @@ export function truncateTokens(text, limit, ref) {
 }
 
 /**
- * Keep the LAST `limit` non-whitespace tokens of a text, additionally capped
- * at `limit * 4` characters. The end of the text is always preserved.
- * @param text - text to bound.
- * @param limit - non-whitespace token budget.
- * @param ref - provenance prepended as `...(elided before {ref})`.
- * @returns `{ text, truncated }`.
+ * Keep the FIRST `limit` non-whitespace tokens of a pre-tokenized array without
+ * appending a truncation notice, capped at `limit * 4` characters.
+ * @param tokens - tokenized text.
+ * @param limit - non-whitespace token budget (non-positive returns "").
+ * @returns the head slice with trailing whitespace stripped.
  */
-function tailTokens(text, limit, ref) {
-  const tokens = tokenize(text);
+function sliceHeadTokens(tokens, limit) {
+  if (limit <= 0) return "";
+  let count = 0;
+  let cut = tokens.length;
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].trim().length === 0) continue;
+    count += 1;
+    if (count > limit) {
+      cut = index;
+      break;
+    }
+  }
+  let out = cut >= tokens.length ? tokens.join("") : tokens.slice(0, cut).join("");
+  let truncated = cut < tokens.length;
+  const maxChars = Math.max(32, limit * 4);
+  if (out.length > maxChars) {
+    out = completeCodePointAtEnd(out.slice(0, maxChars));
+    truncated = true;
+  } else if (truncated) {
+    out = completeCodePointAtEnd(out);
+  }
+  return out.replace(/\s+$/u, "");
+}
+
+/**
+ * Keep the LAST `limit` non-whitespace tokens of a pre-tokenized array without
+ * prepending an elision notice, capped at `limit * 4` characters. The end of
+ * the text is always preserved.
+ * @param tokens - tokenized text.
+ * @param limit - non-whitespace token budget (non-positive returns "").
+ * @returns the tail slice with leading whitespace stripped.
+ */
+function sliceTailTokens(tokens, limit) {
+  if (limit <= 0) return "";
   let count = 0;
   let startIdx = tokens.length;
   for (let index = tokens.length - 1; index >= 0; index -= 1) {
@@ -239,7 +270,7 @@ function tailTokens(text, limit, ref) {
     }
     startIdx = index;
   }
-  let out = startIdx === 0 ? text : tokens.slice(startIdx).join("");
+  let out = startIdx === 0 ? tokens.join("") : tokens.slice(startIdx).join("");
   let truncated = startIdx > 0;
   const maxChars = Math.max(32, limit * 4);
   if (out.length > maxChars) {
@@ -248,9 +279,7 @@ function tailTokens(text, limit, ref) {
   } else if (truncated) {
     out = completeCodePointAtStart(out);
   }
-  if (!truncated) return { text, truncated: false };
-  const note = ref === undefined ? "...(elided before)" : `...(elided before ${ref})`;
-  return { text: note + out, truncated: true };
+  return out.replace(/^\s+/u, "");
 }
 
 // ── noise stripping (VCC `_BRIEF_STRIP_RE` family) ─────────────────────────
@@ -635,20 +664,30 @@ function elidedSourceMarker(label, seq, length) {
  * Head/tail excerpt of a tool result under one shared token budget. The tail
  * is anchored to the end of the text at character granularity, so a result
  * whose tail matters more than its head (file listings, logs) keeps its end.
+ * Emits a single `...(elided from {ref})` marker whose tokens are reserved
+ * inside `budget` before splitting head and tail (tiny budgets drop the
+ * marker rather than exceed `budget`), never stacking truncate/elide notices.
  * @param text - projected result text.
- * @param budget - combined non-whitespace token budget for head + tail.
+ * @param budget - combined non-whitespace token budget including the marker.
  * @param ref - provenance for the elision marker.
  * @returns the excerpt, or the full text when it already fits.
  */
 export function excerptToolResult(text, budget, ref) {
-  const overBudget = countTokens(text) > budget || text.length > budget * 4;
-  if (budget <= 0 || !overBudget) return text;
-  const half = Math.floor(budget / 2);
-  const headLimit = Math.max(8, half);
-  const tailLimit = Math.max(8, budget - headLimit);
-  const head = truncateTokens(text, headLimit, ref);
-  const tail = tailTokens(text, tailLimit, ref);
-  return `${head.text}\n...(elided from ${ref})\n${tail.text}`;
+  const tokens = tokenize(text);
+  let total = 0;
+  for (const token of tokens) if (token.trim().length > 0) total += 1;
+  if (budget <= 0 || (total <= budget && text.length <= budget * 4)) return text;
+  const fullMarker = ref === undefined ? "...(elided)" : `...(elided from ${ref})`;
+  const markerTokens = countTokens(fullMarker);
+  const marker = budget - markerTokens >= 2 ? fullMarker : "";
+  const usable = marker === "" ? budget : budget - markerTokens;
+  // Never let head + tail exceed actual token count (char-length-only cuts would overlap).
+  const contentBudget = Math.min(total, usable);
+  const headLimit = Math.floor(contentBudget / 2);
+  const tailLimit = contentBudget - headLimit;
+  const head = sliceHeadTokens(tokens, headLimit);
+  const tail = sliceTailTokens(tokens, tailLimit);
+  return [head, marker, tail].filter((part) => part !== "").join("\n");
 }
 
 /**
